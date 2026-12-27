@@ -1,5 +1,7 @@
 # Veyra
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 Veyra 是面向 AI Agent 的 Responses 传输控制面。它在已有客户端或网关与上游之间选择 WebSocket 或 HTTP，验证增量续传条件，并记录请求耗时与回退原因。不负责协议翻译、用户账户或计费结算。
 
 ## v0.1.0 开发预览：独立桥
@@ -66,3 +68,7 @@ python3 -B data-test.py
 Magpie 集成当前受管模型为 `gpt-6.1-sol`、`gpt-6.2-sol` 和 `gpt-6.3-astra`。`VEYRA_PROVIDER` 指定 Magpie 内的供应商 ID，不会更改桥连接的上游地址。接入其他上游前，需要单独验证协议、工具调用、计费和回退行为。
 
 服务模板不是一键安装脚本。发布源码前请检查本地更改，不要提交登录信息、网关配置、数据库、请求归档或真实用户截图。
+
+## 许可证
+
+Veyra 采用 [Apache License 2.0](LICENSE)。SPDX 标识符：`Apache-2.0`。
