@@ -1,0 +1,29 @@
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
+if(Object.keys(os.networkInterfaces()).some(k=>k!=='lo')||!os.networkInterfaces().lo)throw Error('Requires PrivateNetwork=yes (run via run.sh)');
+let chrome,seq=0,buf=Buffer.alloc(0),sid,errors=[],pending=new Map();
+function call(method,params={},sessionId=sid){let id=++seq;return new Promise((ok,no)=>{let timer=setTimeout(()=>no(Error('timeout '+method)),12000);pending.set(id,m=>{clearTimeout(timer);m.error?no(Error(JSON.stringify(m.error))):ok(m.result)});chrome.stdio[3].write(JSON.stringify({method,params,id,sessionId})+'\0')})}
+function listen(chunk){buf=Buffer.concat([buf,chunk]);let n;while((n=buf.indexOf(0))>=0){let msg=JSON.parse(buf.subarray(0,n).toString());buf=buf.subarray(n+1);if(pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id)}else if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description||'JS exception');else if(msg.method==='Runtime.consoleAPICalled'&&msg.params.type==='error')errors.push('console.error '+msg.params.args.map(a=>a.value).join(' '))}}
+async function js(expression){const z=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(z.exceptionDetails)throw Error(z.exceptionDetails.exception?.description||z.exceptionDetails.text);return z.result.value}
+async function main(){
+ chrome=spawn('/opt/magpie-browser-chrome/chrome',['--headless','--no-sandbox','--disable-gpu','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','--disable-backgrounding-occluded-windows','--disable-extensions','--disable-dev-shm-usage','--no-first-run','--no-default-browser-check','--remote-debugging-pipe','--user-data-dir='+fs.mkdtempSync('/tmp/qa91-'),'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe'],env:{HOME:'/tmp',LANG:'C.UTF-8',PATH:'/usr/bin:/bin'}});chrome.stdio[4].on('data',listen);
+ const assert=require('node:assert/strict');
+ const url=require('node:url').pathToFileURL(path.resolve(__dirname,'../viewer/index.html')).href;
+ const {targetId}=await call('Target.createTarget',{url:'about:blank'});sid=(await call('Target.attachToTarget',{targetId,flatten:true})).sessionId;
+ await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url});
+ for(let i=0;i<100;i++){if(await js(`!!document.querySelector('#open')?.textContent`))break;await new Promise(resolve=>setTimeout(resolve,30))}
+ const demo=require('node:child_process').execFileSync(process.execPath,[path.resolve(__dirname,'../demo.cjs'),'--jsonl'],{encoding:'utf8'});
+ const contents='invalid\n'+demo.repeat(334);
+ await js(`read(new File([${JSON.stringify(contents)}],'demo.jsonl'))`);
+ assert.equal(await js('rows.length'),1000);assert.equal(await js('stats.counts.invalid'),1);assert.equal(await js('stats.counts.requests'),1002);
+ for(const width of [1440,390]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
+  for(let i=0;i<2;i++){
+   await js(`$('lang').click();$('filter').value='fallback';$('filter').onchange();$('next').click();document.querySelector('.record').click()`);
+   assert.equal(await js(`page===1&&$('details').open&&$('fields').textContent.includes('missing')&&document.documentElement.scrollWidth<=innerWidth&&$('details').scrollWidth<=$('details').clientWidth`),true);
+   await js(`$('close').click()`);
+  }
+ }
+ await js(`$('clear').click()`);assert(await js(`rows.length===0&&$('panel').hidden&&!$('fields').textContent`));assert.deepEqual(errors,[]);console.log('Offline viewer OK: 1002 records, 1 malformed, desktop/mobile, two languages, filter, paging, details, clear');
+}
+main().catch(e=>{console.error(e.message.slice(0,400));process.exitCode=1}).finally(()=>chrome?.kill('SIGTERM'));
