@@ -1,0 +1,60 @@
+'use strict';
+// Real loopback client and bridge. Both outbound transports are in-memory fixtures.
+const {once}=require('node:events');
+const assert=require('node:assert/strict');
+const {createBridge}=require('./bridge.cjs');
+const {telemetry}=require('./standalone.cjs');
+
+async function demo(){
+ const rows=[],frames=[],httpBodies=[];
+ const answer={type:'message',role:'assistant',id:'msg_demo',content:[{type:'output_text',text:'demo reply'}]};
+ const first=[{role:'user',content:'Synthetic question. '.repeat(80)}];
+ const follow=[...first,answer,{role:'user',content:'Continue.'}];
+ const events=id=>[
+  {type:'response.created',response:{id}},
+  {type:'response.output_text.delta',delta:'demo reply'},
+  {type:'response.completed',response:{id,output:[answer]}}
+ ];
+ class FixtureSocket{
+  constructor(){this.readyState=0;setImmediate(()=>{this.readyState=1;this.onopen()})}
+  send(payload){
+   const frame=JSON.parse(payload);frames.push(frame);
+   setImmediate(()=>{
+    if(frames.length===3){this.onmessage({data:JSON.stringify({type:'error',error:{code:'previous_response_not_found'}})});return}
+    for(const e of events('resp_'+frames.length))this.onmessage({data:JSON.stringify(e)});
+   });
+  }
+  close(){this.readyState=3}
+ }
+ const bridge=createBridge({standalone:true,profile:{id:'demo',baseUrl:'https://fixture.invalid/v1',models:['demo-model'],transport:'auto'},
+  WebSocket:FixtureSocket,fetch:async(_,init)=>{
+   httpBodies.push(JSON.parse(init.body));
+   return new Response(events('resp_3').map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  },onFinish:r=>rows.push(telemetry(r))});
+ bridge.listen(0);
+ try{
+  await once(bridge.server,'listening');
+  const url=`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
+  const last=[...follow,answer,{role:'user',content:'Finish.'}];
+  for(const input of [first,follow,last]){
+   const response=await fetch(url,{method:'POST',headers:{authorization:'Bearer local-fixture','content-type':'application/json'},body:JSON.stringify({model:'demo-model',stream:true,input}),signal:AbortSignal.timeout(5000)});
+   assert.equal(response.status,200);assert.match(await response.text(),/response.completed/);
+   const row=rows.at(-1);assert.equal(response.headers.get('x-veyra-bridge-id'),row.id);
+   assert.equal(response.headers.get('x-veyra-bridge-transport'),row.transport);
+  }
+  assert.deepEqual(rows.map(r=>[r.transport,r.mode,r.fallback]),[['ws','full',null],['ws','delta',null],['sse','full','missing']]);
+  assert.equal(frames[1].previous_response_id,'resp_1');assert.deepEqual(frames[1].input,[follow.at(-1)]);
+  assert.equal(frames[2].previous_response_id,'resp_2');assert.equal(httpBodies.length,1);assert.deepEqual(httpBodies[0].input,last);
+  return rows;
+ }finally{bridge.close()}
+}
+module.exports={demo};
+if(require.main===module)demo().then(rows=>{
+ console.error('Veyra demo | simulated upstream, no credentials, no billable requests');
+ if(process.argv.includes('--jsonl'))for(const row of rows)console.log(JSON.stringify(row));
+ else{
+  console.table(rows.map(({transport,mode,fallback,bytesIn,bytesOut,firstEventMs,textMs,totalMs})=>({transport,mode,fallback:fallback||'-',bytesIn,bytesOut,firstEventMs,textMs,totalMs})));
+  console.log('1. Full history.  2. Verified suffix only.  3. Missing upstream state: full SSE fallback.');
+  console.log('Bytes describe the last send, not token savings. Timings are local, not a benchmark.');
+ }
+}).catch(e=>{console.error(e.message);process.exitCode=1});

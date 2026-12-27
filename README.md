@@ -4,12 +4,14 @@ Veyra 是面向 AI Agent 的 Responses 传输控制面。它在已有客户端�
 
 ## v0.1.0 开发预览：独立桥
 
-只需 Node.js 24，不需要 Magpie、管理后台或 npm 安装。以下两条命令仅检查配置和运行模拟请求，不访问真实上游：
+只需 Node.js 24，不需要 Magpie、管理后台或 npm 安装。以下命令都在本机运行，不需要 API Key，不访问真实上游：
 
 ```sh
-node standalone.cjs examples/veyra.json --check
-node --test standalone-test.cjs
+node demo.cjs
+node demo.cjs --jsonl | node inspect.cjs
 ```
+
+第一条命令演示完整历史、增量续传和上游明确拒绝旧 ID 后的安全回退。第二条将三轮请求汇总为协议分布和阶段耗时。见[演示与十分钟接入验收](docs/acceptance.md)。
 
 要接入实际客户端，请先替换示例地址与模型，参阅[独立桥快速启动](docs/standalone.md)。[开发路线图](docs/roadmap.md)列出了正式发布门槛。尚未认证第二个真实上游。
 

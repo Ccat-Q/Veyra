@@ -31,5 +31,6 @@ OpenTelemetry、Python SDK 和托管能力根据实际需求决定。后续会�
 ## v0.1.0 进度 · 2026-12-27
 
 - 已在本机验证：[独立 CLI](standalone.md) 读取配置、回环端口启动、健康检查、拒绝缺失授权及正常退出。模拟上游覆盖 full → delta、跨凭据隔离、连接失败回退和发送后不重放。
-- 已写入 Docker 与 GitHub Actions 配置，本机只校验了 Compose 配置，尚无镜像构建、容器运行或远端 CI 证据。
+- [GitHub Actions 构建记录](https://github.com/Ccat-Q/Veyra/actions/runs/52038525989)：已构建 Linux AMD64 镜像，通过容器启动和健康检查，导出镜像与校验文件。未验证真实上游。
+- 已提供[三轮本机演示、离线汇总和独立试用模板](acceptance.md)，模拟缺失历史时的安全回退。
 - 待完成：真实第二上游、非作者十分钟试用、开源许可证与发布前审查。当前为开发预览，不是正式发行版。
