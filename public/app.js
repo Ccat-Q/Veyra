@@ -43,6 +43,7 @@ const events={
 const eventLabel=key=>Object.hasOwn(events,key)?events[key]:key;
 // Translate only known service messages, never request or archive contents.
 const messages={
+  '当前数据源不支持此操作':'Operation not supported by this source',
   '保存提供商配置':'Save provider profile','预览提供商导入':'Preview provider import',
   '提供商配置无效':'Invalid provider configuration',
   '提供商配置已更新，请刷新':'Provider settings changed. Refresh and try again.',
@@ -183,6 +184,12 @@ const dl=items=>`<dl class="dl">${items.map(([n,v])=>`<div><dt>${esc(n)}</dt><dd
 const tile=(name,value,sub)=>`<section class="tile"><div class="line">${esc(name)}</div><div class="num">${esc(value)}</div><small>${esc(sub)}</small></section>`;
 const title=(name,sub='',extra='')=>`<div class="section-title"><div><h2>${esc(name)}</h2>${sub?`<p class="caption">${esc(sub)}</p>`:''}</div>${extra}</div>`;
 const table=(heads,trs)=>`<div class="table-wrap"><table><thead><tr>${heads.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${trs.map(({cells,attrs=''})=>`<tr ${attrs}>${cells.map((cell,i)=>`<td data-label="${esc(heads[i])}" class="${Array.isArray(cell)?cell[1]:''}">${Array.isArray(cell)?cell[0]:cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+function allows(op){return !state?.source||state.source.capabilities?.includes(op)===true}
+function showPage(name){
+ if(['home','history'].includes(name))return true;
+ if(name==='audit')return !state?.source||state.source.access==='manage';
+ return allows(({route:'route',providers:'provider',test:'quote',live:'events'})[name]);
+}
 const pageFromHash=()=>Object.hasOwn(pageNames,location.hash.slice(1))?location.hash.slice(1):'home';
 const modelList=['gpt-6.1-sol','gpt-6.2-sol','gpt-6.3-astra'];
 let page=pageFromHash(),minutes='60',index=1,metric='latency',state=null,refreshId=0,updated=0,stale='',busy=false,posting=false,live=false,stream=null,liveTick=0,activeSource=0,toastTimer,modalConfirm=null,archiveCtrl=null,currentDialog=null,quoteData=null,quoteError='',quoting=false,quoteNo=0;
@@ -239,7 +246,8 @@ async function refresh(manual=false){
     if(!s.stats||!Array.isArray(s.rows))throw Error(tr('数据格式不完整。','Incomplete response.'));
     if(epoch!==activeSource&&state){s.active=state.active;s.bridges=state.bridges;}
     if(state?.routes?.version!==s.routes?.version)draftRoutes={};
-    state=s;updated=Date.now();stale='';$('gate').hidden=true;$('shell').hidden=false;
+    if(state&&state.source?.access!==s.source?.access){closeDialog();quoteData=null;draftRoutes={}}
+    state=s;if(!showPage(page))page='home';updated=Date.now();stale='';$('gate').hidden=true;$('shell').hidden=false;
     if(manual)toast(tr('已更新运行数据','Data refreshed'));
     connect();
   }catch(e){if(seq!==refreshId)return;stale=e.message;if(!state&&$('gate').querySelector('.splash'))gate(stale);else if($('shell').hidden&&manual)toast(stale);}
@@ -273,12 +281,12 @@ $('shell').addEventListener('touchend',e=>{
  const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;
  if((start.open?-dx:dx)>54&&Math.abs(dx)>2*Math.abs(dy))menu(!start.open);
 },{passive:true});
-function navigate(){page=pageFromHash();menu(false);closeDialog();index=1;render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}
+function navigate(){page=pageFromHash();if(state&&!showPage(page))page='home';menu(false);closeDialog();index=1;render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}
 function renderHealth(){
   if(!state||$('shell').hidden)return;
   const eventOk=live&&Date.now()-liveTick<35000,slowN=active().filter(slow).length;
   const status=stale?tr('数据过期','Stale'):eventOk?tr('实时','Live'):tr('定时更新','Polling');
-  const tools=`${pill(status,stale?'warn':eventOk?'ok':'info')}<span class="muted desktop">${dt(updated,'time')}${tr(' 更新',' updated')}</span>${ib('refresh',tr('刷新数据','Refresh'),'refresh',busy)}<label class="scheme" title="${tr('主题 · ','Theme · ')}${choices[pref]}">${pref==='auto'?'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-4 0h8"/></svg>':icon(pref==='dark'?'moon':'sun',16)}<span>${choices[pref]}</span>${select('scheme',tr('页面主题','Theme'),choices,pref)}</label>`;
+  const tools=`${state.source?.access==='observe'?pill(tr('只读','Read only'),'info'):''}${pill(status,stale?'warn':eventOk?'ok':'info')}<span class="muted desktop">${dt(updated,'time')}${tr(' 更新',' updated')}</span>${ib('refresh',tr('刷新数据','Refresh'),'refresh',busy)}<label class="scheme" title="${tr('主题 · ','Theme · ')}${choices[pref]}">${pref==='auto'?'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-4 0h8"/></svg>':icon(pref==='dark'?'moon':'sun',16)}<span>${choices[pref]}</span>${select('scheme',tr('页面主题','Theme'),choices,pref)}</label>`;
   if($('tools').innerHTML!==tools)$('tools').innerHTML=tools;
   if($('navCount'))$('navCount').textContent=String(active().length);
   const bridges=Array.isArray(state.bridges)?state.bridges:[];
@@ -328,9 +336,9 @@ function render(){
   document.body.dataset.page=page;
   const prev=document.activeElement?.id;
   $('pageLabel').textContent=pageNames[page];document.title=`${pageNames[page]} · Veyra`;
-  $('nav').innerHTML=Object.entries(pageNames).map(([p,n])=>`${p==='home'?tr('<div class="nav-title">监控</div>','<div class="nav-title">Monitor</div>'):p==='route'?tr('<div class="nav-title">管理</div>','<div class="nav-title">Manage</div>'):''}<a href="#${p}"${page===p?' aria-current="page"':''}>${icon(p,19)}${n}${p==='live'?'<span class="counter" id="navCount"></span>':''}</a>`).join('');
+  $('nav').innerHTML=Object.entries(pageNames).filter(([p])=>showPage(p)).map(([p,n])=>`${p==='home'?tr('<div class="nav-title">监控</div>','<div class="nav-title">Monitor</div>'):p==='route'?tr('<div class="nav-title">管理</div>','<div class="nav-title">Manage</div>'):''}<a href="#${p}"${page===p?' aria-current="page"':''}>${icon(p,19)}${n}${p==='live'?'<span class="counter" id="navCount"></span>':''}</a>`).join('');
   const range=select('range',tr('时间范围','Time range'),Object.fromEntries(Object.entries(times).map(([k,v])=>[k,tr('近 ','Last ')+v])),minutes);
-  const controls=page==='providers'&&providerReady()?providerControls():['home','history'].includes(page)?range:page==='live'?button('restart',tr('排空并重启','Drain & restart'),'btn danger','refresh',inProgress()||stale?'disabled':''):page==='route'?button('rollback',tr('回滚上一版','Roll back'),'btn','history',!state.routes?.previous||stale||inProgress()?'disabled':''):'';
+  const controls=page==='providers'&&providerReady()?providerControls():['home','history'].includes(page)?range:page==='live'&&allows('restart')?button('restart',tr('排空并重启','Drain & restart'),'btn danger','refresh',inProgress()||stale?'disabled':''):page==='route'?button('rollback',tr('回滚上一版','Roll back'),'btn','history',!state.routes?.previous||stale||inProgress()?'disabled':''):'';
   $('intro').innerHTML=`<div class="line"><div><h1>${pageNames[page]}</h1><p>${pageText[page]}</p></div><div class="actions">${controls}</div></div>`;
   $('content').innerHTML=`<div class="stack">${({home:overview,live:livePage,history:historyPage,route:routesPage,providers:providersPage,test:testsPage,audit:auditPage})[page]()}</div>`;
   $('content').setAttribute('aria-busy','false');renderHealth();renderActive();drawChart();animateView();if(prev&&$(prev)&&!$('dialog').open)$(prev).focus({preventScroll:true});
@@ -399,7 +407,7 @@ function requestTable(list,isLive){
   return table(heads,list.map(r=>{
     const rowid=(isLive?'a':'h')+esc(JSON.stringify([r.instance,r.id]));
     const link=button('detail',tr('详情','Details'),'text-btn','',`data-ref="${rowid}"`);
-    const cancel=isLive&&slow(r)?button('cancel',tr('中断','Cancel'),'btn danger small','',`data-ref="${rowid}" ${stale||!r.instance||!r.id?'disabled':''}`):'';
+    const cancel=isLive&&allows('cancel')&&slow(r)?button('cancel',tr('中断','Cancel'),'btn danger small','',`data-ref="${rowid}" ${stale||!r.instance||!r.id?'disabled':''}`):'';
     return {attrs:`data-row="${rowid}" class="${isLive&&slow(r)?'slow':''}"`,cells:[`<b>${esc(r.model||'—')}</b> ${r.test?tag(tr('测试','Test'),'info'):''}<small class="clip">${esc(r.caller||'—')}</small>`,dt(r.start),protocol(r),isLive?tag(label(stages,r.stage),slow(r)?'warn':'info'):statusTag(r),isLive?`<b class="${slow(r)?'warning-text':''}">${duration(elapsed(r))}</b>`:`<div class="tiny-flow">${duration(r.ttftMs??r.textMs??r.toolMs)}${waterfall(r,false)}</div>`,[`<div class="table-actions">${link}${cancel}</div>`,'cell-action']]};
   }));
 }
@@ -589,11 +597,11 @@ function detail(r,on){
   ${r.reason?notice(eventLabel(r.reason),isError(r)?'bad':'info'):''}
   <section class="detail-section"><h3>${tr('阶段时间线','Timeline')}</h3><small>${tr('桥事件相对桥接收计时，网关耗时含入桥前处理。','Bridge timings start at receipt. Gateway timings include earlier processing.')}</small><ol class="timeline"><li>${tr('开始','Start')}<time>0 ms</time></li>${nodes.map(([k,v])=>`<li>${k}<time>+ ${duration(v)}</time></li>`).join('')}${on?`<li>${tr('在途 · 打开详情时','Elapsed at opening')}<time>${duration(elapsed(r))}</time></li>`:''}</ol>
   ${dl([[tr('网关首字','Gateway TTFT'),duration(r.ttftMs)],[tr('脱敏耗时','Masking time'),duration(r.maskMs)],[tr('桥接入站','Inbound'),bytes(r.bytesIn)],[tr('实际上传','Uploaded'),bytes(r.bytesOut)],[tr('输入 Token','Input tokens'),num(r.input)],[tr('输出 Token','Output tokens'),num(r.output)],[tr('缓存读取 Token','Cached tokens'),num(r.cache)]])}</section>
-  <section class="detail-section"><h3>${tr('脱敏归档','Redacted archive')}</h3><div id="archive">${r.archive&&!on?`<p class="caption">${tr('按需加载，查看操作会记入审计。脱敏后仍可能含有业务内容。','Loaded on demand. Access is logged. Redacted content may still contain business data.')}</p>${button('archive',tr('加载脱敏归档','Load archive'),'text-btn')}`:tr('<p class="note">暂无可查看的归档。</p>','<p class="note">No archive available.</p>')}</div></section>`;
+  <section class="detail-section"><h3>${tr('脱敏归档','Redacted archive')}</h3><div id="archive">${allows('archive')&&r.archive&&!on?`<p class="caption">${tr('按需加载，查看操作会记入审计。脱敏后仍可能含有业务内容。','Loaded on demand. Access is logged. Redacted content may still contain business data.')}</p>${button('archive',tr('加载脱敏归档','Load archive'),'text-btn')}`:tr('<p class="note">暂无可查看的归档。</p>','<p class="note">No archive available.</p>')}</div></section>`;
   showDialog(tr('请求详情','Request details'),body,'',true);currentDialog=r;
 }
 async function loadArchive(){
-  if(!currentDialog?.archive||archiveCtrl)return;
+  if(!allows('archive')||!currentDialog?.archive||archiveCtrl)return;
   const ctrl=archiveCtrl=new AbortController();$('archive').innerHTML=tr('<span class="spinner"></span> 加载中…','<span class="spinner"></span> Loading…');
   try{const a=await request('archive?id='+encodeURIComponent(currentDialog.id),undefined,ctrl.signal);if(ctrl.signal.aborted||!$('archive'))return;
     $('archive').innerHTML=`<div class="stack">${a.truncated?notice(tr('归档内容已截断，只显示可用部分。','Archive truncated. Only available content is shown.'),'warn'):''}<div class="line"><span class="caption">${tr('仅在此窗口中显示','Visible only in this window')}</span>${button('hideArchive',tr('收起并清除','Hide and clear'),'text-btn')}</div><h3>${tr('请求','Request')}</h3><pre>${esc(a.request||tr('（空）','(empty)'))}</pre><h3>${tr('响应','Response')}</h3><pre>${esc(a.response||tr('（空）','(empty)'))}</pre></div>`;

@@ -15,7 +15,7 @@
 
 | 源文件 | 目标 |
 | --- | --- |
-| `server.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
+| `server.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
 | `public/`（含 PNG 与 Manifest） | `/opt/veyra-console/public/` |
 | `units/*.service` | `/etc/systemd/system/` |
 | `veyra-console.inc` | `/etc/veyra/veyra-console.inc` |
@@ -70,3 +70,18 @@ include /etc/veyra/veyra-console.inc;
 ## 5. 迁移注意
 
 新路径、服务账号、运行目录、探针标记、响应关联头与安装标识必须成套切换。不要混用新面板和旧桥。原归档不一定含 `X-Veyra-Bridge-Id`，不能假定历史记录能重新精确关联。旧浏览器偏好不会自动迁移；旧桌面入口需要重新安装。回退时恢复配套的原服务和代理配置，保留新产生的记录。
+
+## 面板访问模式（v0.2.0 预览）
+
+在 `/etc/veyra/veyra.env` 设置 `VEYRA_ACCESS=observe` 可将整个面板切到只读。默认 `manage` 保留原功能。其他值启动时报错，不自动放宽。更新服务前确认无进行中的测速任务。更改该项仅需重新启动 `veyra-panel.service`；若更改单元文件，先执行 `systemctl daemon-reload`。恢复管理模式时显式设为 `manage`，按原配置核对凭据。
+
+| 项目 | observe | manage |
+| --- | --- | --- |
+| Magpie 登录验证、概览、实时、历史 | 是 | 是 |
+| 读取归档正文、提供商、审计和测速记录 | 否 | 是 |
+| 中断、重启、路由、报价和执行测速 | 否 | 是 |
+| 打开面板管理数据库 | 否 | 是 |
+
+只读是应用接口限制，不是系统账号隔离或多租户授权。只读面板仍会同步桥接元数据给数据服务；数据服务照常写入遥测。原 systemd 模板仍加载凭据、关联运维单元。不要把 Magpie 管理会话分发给不受信任的查看者：该设置不限制 Magpie 自身的权限。需要无登录分享时，请先审查日志，再使用本地离线查看器。
+
+`GET /veyra/api/state` 中 `source` 返回 `id`、`access`、`capabilities`。只读模式能力仅 `state`、`events`，不返回 CSRF、管理配置、报价和操作记录。前端用能力决定导航；服务端独立在操作分发前校验，已登录但无权的操作返回 403。仅在管理模式使用原管理冒烟脚本。

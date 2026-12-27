@@ -25,6 +25,8 @@ node demo.cjs --jsonl | node inspect.cjs
 
 ## Magpie 集成模式
 
+`VEYRA_ACCESS=observe` 可将整套面板限制为概览、实时请求和历史记录。默认 `manage` 保留管理功能。见[访问模式与权限边界](docs/deployment.md)。
+
 现有控制台提供请求追踪、性能测试、路由和主备维护；它仍依赖 Magpie。下图不是独立桥的启动页面。
 
 ![Veyra 中文运行总览，使用模拟请求数据](docs/images/overview.png)
