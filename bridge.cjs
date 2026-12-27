@@ -103,12 +103,15 @@ function replaySig(v,c){
 function save(s,scope,items,id,outputs,tools=[],memo=[],pool=fixtures){
  if(!items?.length||!id||s.ws.readyState!==1)return drop(s);
  s.index=hash([scope,items.at(-1).id]);s.scope=scope;s.pool=pool;s.tokens=items.map((v,k)=>memo[k]??itemHash(v));s.sizes=items.map(toolSize);s.id=id;
- s.start=items.length-outputs.length;s.calls=[];
+ s.start=items.length-outputs.length;s.calls=[];s.callPositions=new Set();
  // Operit groups reasoning before hosted web searches. Permit only a stable
  // interleaving of these metadata items within the last output, never messages.
  s.meta=outputs.map(v=>v.id&&['reasoning','web_search_call'].includes(v.type)?v.type:null);
  for(let k=s.start;k<items.length;k++){
-  let v=items[k];if(v.type==='function_call')s.calls.push({k,id:v.id,call:v.call_id,sig:toolSig(v),fields:typedFields(v,tools)})
+  let v=items[k];if(v.type==='function_call'){
+    s.callPositions.add(k);
+    s.calls.push({k,id:v.id,call:v.call_id,sig:toolSig(v),fields:typedFields(v,tools)})
+   }
  }
  pool.lost.delete(s.index);
  if(pool.idle.has(s.index))drop(pool.idle.get(s.index));
@@ -118,36 +121,39 @@ function save(s,scope,items,id,outputs,tools=[],memo=[],pool=fixtures){
 }
 function take(scope,items,diagnostic={},memo=[],pool=fixtures){
  if(!Array.isArray(items))return;
- delete diagnostic.diffIndex;delete diagnostic.toolBytesDelta;
+ delete diagnostic.diffKind;delete diagnostic.diffIndex;delete diagnostic.toolBytesDelta;
  const pending=[...pool.idle.values()].filter(s=>s.scope===scope&&s.ws.readyState===1&&items.length>s.tokens.length);
  if(!pending.length){
   diagnostic.fullReason=unavailable(pool,scope,items)??([...pool.idle.values()].some(s=>s.scope===scope&&s.ws.readyState===1)?'no_new_input':'no_live_chain');return
  }
- let best=-1,priorSize;
- function miss(position,reason){if(position>best){best=position;diagnostic.fullReason=reason}}
+ let best=-1,priorSize,kind;
+ function miss(position,reason,detail){if(position>best){best=position;kind=detail;diagnostic.fullReason=reason}}
  const matches=[];
  for(const s of pending){
-  const n=s.tokens.length,tail=items.slice(n);
+  const n=s.tokens.length;
   const ids=new Map(),original=new Set(),names=new Map();let anchor=false,valid=true;
   // Require an exact, server-issued item id from the last output or an earlier
   // assistant/tool in the identical prefix. Never match an unanchored re-key.
   for(let k=0;k<n;k++){
    const v=items[k];if(!v){miss(k,'invalid_item');valid=false;break}
-   if(k>=s.start&&s.calls.some(c=>c.k===k))continue;
+   if(k>=s.start&&s.callPositions.has(k))continue;
    if((memo[k]??=itemHash(v))!==s.tokens[k]){
      if(k<s.start||!s.meta[k-s.start]){
       if(k>best)priorSize=s.sizes[k];
-      miss(k,k>=s.start?'output_changed':v.type==='function_call_output'?'tool_history_changed':'history_changed');valid=false;break
+      miss(k,k>=s.start?'output_changed':v.type==='function_call_output'?'tool_history_changed':'history_changed',k>=s.start?'output':v.type==='function_call_output'?'tool_result':'history');valid=false;break
      }
      let end=k;while(end<n&&s.meta[end-s.start])end++;
-     const seq={reasoning:[],web_search_call:[]};
+     const seq={reasoning:[],web_search_call:[]},cursor={reasoning:0,web_search_call:0};
      for(let h=k;h<end;h++)seq[s.meta[h-s.start]].push(s.tokens[h]);
      for(let h=k;h<end;h++){
        const item=items[h];
-       if(!item?.id||!Object.hasOwn(seq,item.type)||seq[item.type].shift()!==(memo[h]??=itemHash(item))){valid=false;break}
+       if(!item?.id||!Object.hasOwn(seq,item.type)||seq[item.type][cursor[item.type]++]!==(memo[h]??=itemHash(item))){
+         miss(h,'output_changed',item?.id&&Object.hasOwn(seq,item.type)?item.type:'output_structure');valid=false;break
+       }
        if(item.type==='reasoning')anchor=true;
      }
-     if(!valid){miss(k,'output_changed');break}k=end-1;continue
+     if(!valid)break;
+      k=end-1;continue
     }
    if(v.id&&['reasoning','message','function_call'].includes(v.type)&&v.role!=='user')anchor=true;
   }
@@ -155,14 +161,14 @@ function take(scope,items,diagnostic={},memo=[],pool=fixtures){
   let remapped=false;
   for(const c of s.calls){
    const v=items[c.k];
-   if(!c.sig||!c.call||!c.id||!v?.call_id||typeof v.call_id!=='string'||v.id!==undefined&&v.id!==c.id||replaySig(v,c)!==c.sig||ids.has(v.call_id)||original.has(c.call)){valid=false;break}
+   if(!c.sig||!c.call||!c.id||!v?.call_id||typeof v.call_id!=='string'||v.id!==undefined&&v.id!==c.id||replaySig(v,c)!==c.sig||ids.has(v.call_id)||original.has(c.call)){miss(c.k,'tool_call_changed',v?.type==='function_call'?'function_call':'output_structure');valid=false;break}
    if(v.id===c.id||v.call_id===c.call)anchor=true;
    if(v.call_id!==c.call)remapped=true;
    ids.set(v.call_id,c.call);original.add(c.call);
     const group=names.get(c.sig)??{count:0,identified:true};
     group.count++;group.identified&&=v.id===c.id;names.set(c.sig,group);
   }
-  if(!valid){miss(n,'tool_call_changed');continue}
+  if(!valid)continue
   if(remapped){
    // Equal signatures are unambiguous only with distinct, exact server item IDs.
     const itemIds=new Set(s.calls.map(c=>c.id));
@@ -170,10 +176,11 @@ function take(scope,items,diagnostic={},memo=[],pool=fixtures){
      miss(n,'ambiguous_calls');continue
     }
    if([...ids].some(([a,b])=>a!==b&&original.has(a))){miss(n,'call_id_collision');continue}
-   if(items.slice(0,s.start).some(v=>v?.call_id&&(ids.has(v.call_id)||original.has(v.call_id)))){miss(n,'call_id_collision');continue}
+   if(items.some((v,i)=>i<s.start&&v?.call_id&&(ids.has(v.call_id)||original.has(v.call_id)))){miss(n,'call_id_collision');continue}
   }
   const seen=new Set(),mapped=[];
-  for(const v of tail){
+  for(let j=n;j<items.length;j++){
+    const v=items[j];
    if(v?.type==='function_call_output'){
     if(!ids.has(v.call_id)||seen.has(v.call_id)){valid=false;break}
     seen.add(v.call_id);mapped.push({...v,call_id:ids.get(v.call_id)})
@@ -187,10 +194,11 @@ function take(scope,items,diagnostic={},memo=[],pool=fixtures){
  if(!matches.length){
   const reason=unavailable(pool,scope,items,Math.max(0,best));
   if(reason)diagnostic.fullReason=reason;
-  else if(['tool_history_changed','history_changed','output_changed'].includes(diagnostic.fullReason)){
+  else if(kind){
+   diagnostic.diffKind=kind;
    diagnostic.diffIndex=best;
    const size=toolSize(items[best]);
-   if(size!=null&&priorSize!=null)diagnostic.toolBytesDelta=size-priorSize
+   if(kind==='tool_result'&&size!=null&&priorSize!=null)diagnostic.toolBytesDelta=size-priorSize
   }
   return
  }
@@ -430,7 +438,7 @@ function createBridge(config={}){
     if(settled)return;end();drop(s);
     if(visible||sent&&why!=='missing'||pref.test){if(!settings.standalone&&models.has(m))console.log('interrupted',m,why);return error(502,why)}
     if(!sent)cooldown.set(m,Date.now()+30000);
-    delete row.diffIndex;delete row.toolBytesDelta;
+    delete row.diffKind;delete row.diffIndex;delete row.toolBytesDelta;
     row.fullReason=why==='missing'?'previous_response_missing':'ws_fallback';row.fallback=why;httpFallback(why).catch(()=>error(502,'fallback_failed'));
    }
    function send(){if(settled)return;clearTimeout(timer);timer=setTimeout(()=>fallback('timeout'),900000);

@@ -48,13 +48,14 @@ class Cases(unittest.TestCase):
         self.assertEqual([r['fullReason'] for r in rows if 'fullReason' in r],['tool_history_changed'])
         self.assertEqual(next(r for r in rows if r.get('caller'))['fullReason'],'tool_history_changed')
     def test_window_usage(self):
-        self.sync(self.bridge(mode='full',fullReason='chain_closed'),self.bridge(2,mode='full',fullReason='tool_history_changed',diffIndex=3,toolBytesDelta=-111))
+        self.sync(self.bridge(mode='full',fullReason='chain_closed'),self.bridge(2,mode='full',fullReason='tool_history_changed',diffIndex=3,diffKind='tool_result',toolBytesDelta=-111))
         self.log.write_text(''.join(self.line(i,**{'in':3,'cache_read':7}) for i in range(1,503))+
             self.line(503,status=500,**{'in':900,'cache_read':0})+self.line(504,callerKeyName='veyra-panel-probe',**{'in':900,'cache_read':0}))
         self.s.ingest();view=self.state();self.assertEqual(len(view['rows']),500)
         self.assertEqual(view['stats']['cacheUsage'],dict(requests=502,input=1506,cache=3514,hitRate=.7,zeroHits=0))
         self.assertIn('chain_closed',[g['fullReason'] for g in view['stats']['cacheGroups']])
-        self.assertEqual(next(v for v,_ in self.s.merged(0) if v.get('diffIndex')==3)['toolBytesDelta'],-111)
+        row=next(v for v,_ in self.s.merged(0) if v.get('diffIndex')==3)
+        self.assertEqual((row['toolBytesDelta'],row['diffKind']),(-111,'tool_result'))
     def test_permissions(self):
         x=self.bridge(transport='sse',mode='full');self.sync(x);self.assertEqual(self.state()['stats']['full'],0)
         arc=self.fixture(x['id']);a=json.loads(arc.read_text());del a['call']['masked'];arc.write_text(json.dumps(a));self.log.write_text(self.line());self.s.ingest()

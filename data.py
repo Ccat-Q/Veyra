@@ -197,7 +197,9 @@ class Store:
                     'ambiguous_chain','previous_response_missing','ws_fallback','chain_closed','chain_expired',
                     'chain_evicted','chain_busy','capacity','cooldown','ineligible','forced_http','chain_error','chain_unusable'):
                     b['fullReason']=x['fullReason']
-                    if b['fullReason'] in ('history_changed','output_changed','tool_history_changed'):
+                    if b['fullReason'] in ('history_changed','output_changed','tool_history_changed','tool_call_changed'):
+                        if x.get('diffKind') in ('history','tool_result','output','reasoning','web_search_call','output_structure','function_call'):
+                            b['diffKind']=x['diffKind']
                         for field,low in [('diffIndex',0),('toolBytesDelta',-33554432)]:
                             value=x.get(field)
                             if type(value) is int and low<=value<=33554432:b[field]=value
@@ -217,7 +219,7 @@ class Store:
             v=json.loads(r['payload'])
             if r['matched']:
                 b=json.loads(r['matched']);v['test']|=b['test'];v['id']=b['id']
-                for k in ['instance','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason','fullReason','diffIndex','toolBytesDelta']:
+                for k in ['instance','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason','fullReason','diffKind','diffIndex','toolBytesDelta']:
                     if b.get(k) is not None:v[k]=b[k]
                 if b.get('stage') and v['stage']=='completed':v['stage']=b['stage']
             yield v,r
