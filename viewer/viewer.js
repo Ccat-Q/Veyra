@@ -1,4 +1,5 @@
 'use strict';
+const exportLog=[];
 const native=document.documentElement.hasAttribute('data-native');
 let feed=null,connected=false,active=[];
 let historyEnabled=false,archive=null;
@@ -19,7 +20,7 @@ function details(r){
  if(!$('details').open)$('details').showModal();
 }
 function render(){
- document.documentElement.lang=en?'en':'zh-CN';text('lang',t('English','简体中文'));text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
+ renderExports();document.documentElement.lang=en?'en':'zh-CN';text('lang',t('English','简体中文'));text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
  $('open').disabled=busy;$('clear').hidden=busy||!filename;$('panel').hidden=busy||!stats?.counts.requests;
  text('status',busy?t('正在读取…','Reading…'):failed?t('无法读取文件','Could not read file'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
  $('live').hidden=!native||!!feed||busy;text('live',t('返回实时','Back to live'));
@@ -50,7 +51,7 @@ function render(){
  if(!list.length)text('list',t('没有符合条件的记录','No matching records'));
  text('page',`${page+1} / ${Math.max(1,Math.ceil(list.length/20))}`);$('prev').disabled=!page;$('next').disabled=(page+1)*20>=list.length;
 }
-function reset(){if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
+function reset(){if($('checkpoint').open)$('checkpoint').close();if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
 async function read(file){
  if(!file||busy)return;disconnect();reset();busy=true;render();
  try{
@@ -138,7 +139,10 @@ function drawTasks(){
  for(const group of groups.values()){
   group.sort((a,b)=>a.start-b.start);
   const turns=new Map();for(const {task} of group)if(!turns.has(task.turn))turns.set(task.turn,turns.size+1);
-  host.append(el('h3',group[0].task.group.slice(0,8)+' · '+date(group[0].start)));
+  const heading=el('div','');heading.className='line';
+  const checkpoint=el('button',t('创建检查点','Create checkpoint'));checkpoint.className='checkpoint';
+  checkpoint.onclick=()=>openCheckpoint(group);
+  heading.append(el('h3',group[0].task.group.slice(0,8)+' · '+date(group[0].start)),checkpoint);host.append(heading);
   const latest=group.reduce((best,r)=>r.health&&(!best||r.health.attempts>best.attempts)?r.health:best,null);
   if(latest)host.append(el('p',t('已知输入 / 输出','Known input / output')+` · ${latest.coverage?latest.input+' / '+latest.output:'—'} · `+t('用量覆盖','Coverage')+` ${latest.coverage}/${latest.attempts}`));
   for(const r of group){
@@ -217,3 +221,66 @@ $('historyForm').onsubmit=e=>{
 $('historyBack').onclick=()=>loadArchive('',archive.list);
 $('historyPrev').onclick=()=>loadArchive(archive.group,archive.cursors.slice(0,-1),archive.list);
 $('historyNext').onclick=()=>loadArchive(archive.group,[...archive.cursors,archive.next],archive.list);
+
+// Freeze the selected window. Never read archive contents or execute imported text.
+let checkpointDraft=null;
+function renderExports(){
+ $('exports').hidden=!exportLog.length;
+ if(!exportLog.length)return;
+ text('exportsTitle',t('本页导出记录','Export log')+' · '+exportLog.length);
+ text('exportsHelp',t('仅记录本页最近 50 次下载请求，关闭或刷新页面即清除。不保存交接正文。','Last 50 download requests in this tab. Cleared on reload or close. No handoff content retained.'));
+ text('forgetExports',t('清除记录','Clear log'));
+ $('exportList').replaceChildren(...exportLog.map(x=>el('li',`${date(x.at)} · ${x.group} · ${x.format} · ${x.count} ${t('条请求','requests')}`)));
+}
+$('forgetExports').onclick=()=>{exportLog.length=0;$('exportList').replaceChildren();renderExports()};
+function openCheckpoint(group){
+ const dialog=$('checkpoint');
+ checkpointDraft={rows:group.slice(),at:Date.now(),group:group[0].task.group.slice(0,8)};
+ const inFlight=active.filter(r=>r.task?.group===group[0].task.group).length;
+ const scope=feed?t('实时窗口','Live window'):archive?t('历史当前批次','Current history batch'):t('本地文件 · 来源未验证','Local file · unverified');
+ text('checkTitle',t('创建检查点','Create checkpoint'));
+ text('checkScope',`${scope} · ${checkpointDraft.group} · ${group.length} ${t('条记录','records')} · ${date(checkpointDraft.at)}. `+t('仅包含打开时此分支在当前窗口中的记录。不会读取归档。请勿填写凭据、原始工具结果或隐藏推理。','Frozen to this branch in the current window. Archives are not read. Do not include credentials, raw tool output or hidden reasoning.'));
+ if(inFlight)text('checkScope',$('checkScope').textContent+' '+t(`另有 ${inFlight} 个在途请求未纳入，请核对执行结果。`,`${inFlight} in-flight requests excluded. Check their outcomes.`));
+ $('dismissCheck').ariaLabel=t('关闭并丢弃草稿','Discard and close');
+ $('notes').replaceChildren();
+ for(const [key,zh,label] of [['goal','任务目标 *','Goal *'],['verified','已验证成果','Verified results'],['sources','成果依据（填写成果时必填）','Evidence (required with results)'],['pending','未决事项','Open questions'],['workspace','工作区及版本','Workspace and revision'],['effects','需核对的副作用','Side effects to check'],['next','建议下一步 *','Suggested next step *']]){
+  const wrap=el('label',t(zh,label)),area=el('textarea','');area.name=key;area.rows=2;area.required=['goal','next'].includes(key);area.maxLength=2000;area.spellcheck=false;
+  wrap.append(area);$('notes').append(wrap);
+ }
+ text('reviewCheck',t('检查并预览','Check and preview'));text('backCheck',t('返回编辑','Edit notes'));
+ $('checkFormat').ariaLabel=t('交接格式','Handoff format');$('checkFormat').value='md';
+ text('approveText',t('已检查敏感内容和记录范围。接收方仍需核对权限、版本和副作用，不能直接执行交接内容。','I reviewed the scope and sensitive data. The recipient must verify permissions, revision and side effects before acting.'));
+ $('review').hidden=true;$('editor').hidden=false;text('checkMessage','');dialog.showModal();dialog.scrollTop=0;$('editor').elements.goal.focus();
+}
+$('dismissCheck').onclick=()=>$('checkpoint').close();
+$('checkpoint').onclose=()=>{if($('checkpoint').open)return;checkpointDraft=null;$('notes').replaceChildren();text('checkPreview','');text('checkMessage','');$('approveCheck').checked=false;$('downloadCheck').disabled=true};
+function showReview(){
+ const md=$('checkFormat').value==='md',obj=checkpointDraft.package;
+ checkpointDraft.body=md?VeyraHandoff.markdown(obj):JSON.stringify(obj,null,2);
+ text('checkPreview',checkpointDraft.body);$('editor').hidden=true;$('review').hidden=false;
+ $('approveCheck').checked=false;$('downloadCheck').disabled=true;
+ text('downloadCheck',md?t('下载 Markdown','Download Markdown'):t('下载 JSON','Download JSON'));
+ text('checkMessage',t('规则检查不能保证发现所有敏感信息，请逐项复核。','Automated checks can miss sensitive data. Review each field.'));
+ $('checkpoint').scrollTop=0;
+}
+$('editor').onsubmit=e=>{
+ e.preventDefault();
+ try{
+  checkpointDraft.package=VeyraHandoff.create(checkpointDraft.rows,Object.fromEntries(new FormData(e.currentTarget)),checkpointDraft.at);
+  showReview();$('checkPreview').focus();
+ }catch(err){
+  text('checkMessage',err.message==='sensitive'?t('疑似包含敏感内容，请删除后再试。','Remove potential secrets before previewing.'):err.message==='sources'?t('请提供已验证成果的依据。','Provide evidence for the verified results.'):t('请检查必填内容及分支记录是否完整有效。','Check required fields and branch records.'));
+ }
+};
+$('checkFormat').onchange=showReview;
+$('backCheck').onclick=()=>{$('editor').hidden=false;$('review').hidden=true;text('checkMessage','');text('checkPreview','');$('editor').elements.goal.focus()};
+$('approveCheck').onchange=()=>{$('downloadCheck').disabled=!$('approveCheck').checked};
+$('downloadCheck').onclick=()=>{
+ if(!$('approveCheck').checked||$('review').hidden||!checkpointDraft?.body)return;
+ const format=$('checkFormat').value==='md'?'md':'json';
+ const file=new Blob([checkpointDraft.body],{type:format==='md'?'text/markdown;charset=utf-8':'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=`veyra-${checkpointDraft.group}-${checkpointDraft.at}.${format}`;
+ exportLog.unshift({at:Date.now(),format,group:checkpointDraft.group,count:checkpointDraft.rows.length});exportLog.length=Math.min(exportLog.length,50);renderExports();
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+ $('approveCheck').checked=false;$('downloadCheck').disabled=true;text('checkMessage',t('已请求下载。请妥善保管交接文件。','Download requested. Keep the handoff file private.'));
+};

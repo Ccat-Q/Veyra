@@ -16,3 +16,6 @@
 #historyPages:not([hidden]){display:flex;justify-content:space-between;margin:16px 0}
 #historyBack{margin-bottom:14px}
 @media(max-width:700px){#historyForm{flex-wrap:wrap}#historyLabel{width:100%}#historyGroup{flex:1;min-height:44px}#historyItems button{grid-template-columns:1fr auto;gap:4px}#historyItems span:first-child{grid-column:1/-1}}
+
+#checkpoint{width:min(680px,94%);max-height:90dvh}#checkpoint .line{margin:0 0 12px}#editor{float:none}#notes{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}#notes label{display:grid;gap:4px}#notes label:first-child,#notes label:last-child{grid-column:1/-1}#notes textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);padding:8px;border-radius:6px;resize:vertical;min-width:0;width:100%}#reviewCheck,#downloadCheck{background:var(--fg);color:var(--bg);display:block;margin:16px 0 0 auto}#checkPreview{padding:14px;font:13px/1.7 monospace;background:var(--tint);white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}#branches .line{margin:8px 0;flex-wrap:wrap}#branches .line h3{margin:0}#checkMessage:empty{display:none}#exports{margin-top:18px}#exportList{padding-left:22px;overflow-wrap:anywhere}
+@media(max-width:580px){#checkpoint{padding:14px}#notes{grid-template-columns:1fr}#notes textarea{font-size:16px}}

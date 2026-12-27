@@ -4,7 +4,7 @@ function native(snapshot,history){
  const current=()=>history?{...snapshot(),history:true}:snapshot();
  const clients=new Set();
  const assets=new Map();
- for(const [file,type] of Object.entries({'index.html':'text/html','viewer.js':'text/javascript','health.js':'text/javascript','chains.js':'text/javascript','log.js':'text/javascript','viewer.css':'text/css'})){
+ for(const [file,type] of Object.entries({'index.html':'text/html','viewer.js':'text/javascript','handoff.js':'text/javascript','health.js':'text/javascript','chains.js':'text/javascript','log.js':'text/javascript','viewer.css':'text/css'})){
   let body=fs.readFileSync(path.join(__dirname,'viewer',file),'utf8');
   if(file==='index.html')body=body.replace("connect-src 'none'","connect-src 'self'").replace('<html lang=', '<html data-native lang=');
   assets.set(file==='index.html'?'/':'/'+file,{type,body});

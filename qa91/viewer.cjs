@@ -13,6 +13,32 @@ async function main(){
  await call('Runtime.enable');await call('Page.enable');await call('Page.navigate',{url});
  for(let i=0;i<100;i++){if(await js(`!!document.querySelector('#open')?.textContent`))break;await new Promise(resolve=>setTimeout(resolve,30))}
  const demo=require('node:child_process').execFileSync(process.execPath,[path.resolve(__dirname,'../demo.cjs'),'--jsonl'],{encoding:'utf8'});
+ const downloads=fs.mkdtempSync(path.join(os.tmpdir(),'veyra-export-'));
+ await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+ async function checkpoint(format){
+  await js(`$('tasks').open=true;document.querySelector('.checkpoint').click();$('editor').elements.goal.value='Synthetic QA';$('editor').elements.next.value='Review changes';$('editor').elements.verified.value='Tests passed';$('reviewCheck').click()`);
+  assert(await js(`$('review').hidden&&!!$('checkMessage').textContent`),'require evidence');
+  await js(`$('editor').elements.sources.value='Local test';$('editor').elements.pending.value='Authorization: Bearer '+ 'a'.repeat(40);$('reviewCheck').click()`);
+  assert(await js(`$('review').hidden&&!$('checkPreview').textContent`),'reject credentials');
+  await js(`$('editor').elements.pending.value='';$('reviewCheck').click()`);
+  assert(await js(`!$('review').hidden&&$('downloadCheck').disabled&&$('checkpoint').scrollWidth<=$('checkpoint').clientWidth`),'preview and review');
+  await js(`$('approveCheck').click();$('checkFormat').value='${format}';$('checkFormat').onchange()`);
+  assert(await js(`$('downloadCheck').disabled&&!$('approveCheck').checked`),'reconfirm format');
+  const expected=await js(`$('checkPreview').textContent`);
+  const previously=new Set(fs.readdirSync(downloads));
+  await js(`$('approveCheck').click();$('downloadCheck').click()`);
+  let file;
+  for(let i=0;i<100&&!file;i++){
+   file=fs.readdirSync(downloads).find(f=>!previously.has(f)&&f.endsWith('.'+format));
+   if(!file)await new Promise(resolve=>setTimeout(resolve,30));
+  }
+  assert(file,'download completed');assert.equal(fs.readFileSync(path.join(downloads,file),'utf8'),expected);
+  if(format==='json')assert.equal(JSON.parse(expected).requires_review,true);
+  assert(await js(`$('exportList').children.length===1&&!$('exportList').textContent.includes('Synthetic QA')`));
+  await js(`$('dismissCheck').click();$('forgetExports').click()`);
+  console.log('Reviewed export matches downloaded '+format);
+ }
+ await js(`read(new File([${JSON.stringify(demo)}],'demo.jsonl'))`);await checkpoint('md');
  const contents='invalid\n'+demo.repeat(334);
  await js(`read(new File([${JSON.stringify(contents)}],'demo.jsonl'))`);
  assert.equal(await js('rows.length'),1000);assert.equal(await js('stats.counts.invalid'),1);assert.equal(await js('stats.counts.requests'),1002);
@@ -43,12 +69,12 @@ async function main(){
    if(await js(`document.querySelectorAll('#active .record').length===1&&document.querySelectorAll('#list .record').length===3`))return;
    await new Promise(resolve=>setTimeout(resolve,40));
   }throw Error('Live view not ready')}
-  await ready();
+  await ready();await checkpoint('json');
   await js(`$('chains').open=true;$('tasks').open=true;$('health').open=true`);
-  assert(await js(`document.querySelectorAll('#branches button').length===3&&!$('tasks').hidden`));
+  assert(await js(`document.querySelectorAll('#branches .record').length===3&&!$('tasks').hidden`));
   assert(await js(`$('alerts').childElementCount===1&&$('alerts').textContent.includes('848 / 1000')`));
   await js(`$('alerts').firstChild.click()`);assert(await js(`$('fields').textContent.includes('432')`));await js(`$('close').click()`);
-  await js(`document.querySelector('#branches button:last-child').click()`);
+  await js(`document.querySelector('#branches .record:last-child').click()`);
   assert(await js(`$('fields').textContent.includes('-111')`));await js(`$('close').click()`);
   assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
   for(const width of [390,1440]){
@@ -57,7 +83,7 @@ async function main(){
    await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
   }
   await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
-  assert(await js(`document.querySelectorAll('#branches button').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
+  assert(await js(`document.querySelectorAll('#branches .record').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   const waitFor=async expression=>{for(let n=0;n<80;n++){
    if(await js(expression))return;await new Promise(resolve=>setTimeout(resolve,25));
