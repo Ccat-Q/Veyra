@@ -15,6 +15,36 @@ async function main(){
  const demo=require('node:child_process').execFileSync(process.execPath,[path.resolve(__dirname,'../demo.cjs'),'--jsonl'],{encoding:'utf8'});
  const downloads=fs.mkdtempSync(path.join(os.tmpdir(),'veyra-export-'));
  await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+ async function preferences(language,scheme){
+  for(const [id,value] of [['language',language],['scheme',scheme]]){
+   await js(`(()=>{const control=document.getElementById('${id}');control.value='${value}';control.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+  }
+  assert(await js(`document.documentElement.lang.split('-')[0]==='${language}'&&$('language').value==='${language}'`),`language: ${language}`);
+  assert(await js(`$('scheme').value==='${scheme}'`),`scheme: ${scheme}`);
+  await js(`Promise.all(document.body.getAnimations().map(a=>a.finished)).then(()=>true)`);
+  return js(`getComputedStyle(document.body).backgroundColor+' '+getComputedStyle(document.body).color`);
+ }
+ async function navigation(width){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
+  const mobile=width<500;
+  assert.equal(await js(`$('openNav').getClientRects().length>0`),mobile,`drawer trigger ${width}`);
+  async function drawer(open){
+   await js(`$('${open?'openNav':'closeNav'}').click()`);
+   assert.equal(await js(`$('openNav').getAttribute('aria-expanded')`),String(open),`drawer ${open}`);
+  }
+  if(mobile){await drawer(true);await drawer(false)}
+  await js(`$('tasks').open=false`);
+  for(const hash of ['tasks','history']){
+   if(mobile)await drawer(true);
+   const link=`document.querySelector('#nav a[href="#${hash}"]')`;
+   assert(await js(`!!${link}&&${link}.getClientRects().length>0&&!!document.getElementById('${hash}')`),`available #${hash} ${width}`);
+   await js(`${link}.click();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+   if(hash==='tasks')assert(await js(`$('tasks').open&&!$('tasks').hidden`),'task navigation expands details');
+   else assert(await js(`$('history').getClientRects().length>0&&document.querySelectorAll('#list .record').length>0`),'history has requests');
+   if(mobile)assert.equal(await js(`$('openNav').getAttribute('aria-expanded')`),'false','navigation closes drawer');
+  }
+  assert(await js(`document.documentElement.scrollWidth<=innerWidth`),`navigation layout ${width}`);
+ }
  async function checkpoint(format){
   await js(`$('tasks').open=true;document.querySelector('.checkpoint').click();$('editor').elements.goal.value='Synthetic QA';$('editor').elements.next.value='Review changes';$('editor').elements.verified.value='Tests passed';$('reviewCheck').click()`);
   assert(await js(`$('review').hidden&&!!$('checkMessage').textContent`),'require evidence');
@@ -67,15 +97,27 @@ async function main(){
   await js(`delete navigator.clipboard;delete window.testCopy;$('closeReceive').click();new Promise(resolve=>setTimeout(resolve,50))`);
   console.log('Import, review, comparison, cancellation, secret rejection, clipboard stub OK');
  }
- await js(`read(new File([${JSON.stringify(demo)}],'demo.jsonl'))`);await checkpoint('md');
+ await call('Emulation.setDeviceMetricsOverride',{width:1440,height:980,deviceScaleFactor:1,mobile:false});
+ await preferences('zh','light');
+ await js(`read(new File([${JSON.stringify(demo)}],'demo.jsonl'))`);
+ if(process.env.VEYRA_SHOT){
+  await js(`document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))`);
+  assert(await js(`!document.querySelector('dialog[open]')&&rows.length===3&&!$('panel').hidden`),'demo ready for screenshot');
+  const {data}=await call('Page.captureScreenshot',{format:'png'});
+  fs.writeFileSync(process.env.VEYRA_SHOT,Buffer.from(data,'base64'));
+ }
+ await navigation(1440);await checkpoint('md');
  await receiveRoundtrip(await checkpoint('json'));
  const contents='invalid\n'+demo.repeat(334);
  await js(`read(new File([${JSON.stringify(contents)}],'demo.jsonl'))`);
  assert.equal(await js('rows.length'),1000);assert.equal(await js('stats.counts.invalid'),1);assert.equal(await js('stats.counts.requests'),1002);
  for(const width of [1440,390]){
-  await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
-  for(let i=0;i<2;i++){
-   await js(`$('lang').click();$('filter').value='fallback';$('filter').onchange();$('next').click();document.querySelector('#list .record').click()`);
+  await navigation(width);
+  const light=await preferences('zh','light');
+  for(const [lang,scheme] of [['en','dark'],['zh','light']]){
+   const colors=await preferences(lang,scheme);
+   if(scheme==='dark')assert.notEqual(colors,light,'offline theme updates rendered colors');
+   await js(`$('filter').value='fallback';$('filter').onchange();$('next').click();document.querySelector('#list .record').click()`);
    assert.equal(await js(`page===1&&$('details').open&&$('fields').textContent.includes('missing')&&document.documentElement.scrollWidth<=innerWidth&&$('details').scrollWidth<=$('details').clientWidth`),true);
    await js(`$('close').click()`);
   }
@@ -84,7 +126,7 @@ async function main(){
  const recent=demo.trim().split('\n').map(line=>JSON.parse(line));
  const group=crypto.randomUUID();let parent=null;
  for(const r of recent){const turn=crypto.randomUUID();r.task={group,turn,parent,attempt:1,orphan:false};parent=turn}
- recent[2].fullReason='previous_response_missing';recent[2].diffIndex=2;recent[2].toolBytesDelta=-111;
+  recent[2].fullReason='output_changed';recent[2].diffKind='web_search_call';recent[2].diffIndex=2;recent[2].toolBytesDelta=-111;
  const engine=require('../viewer/health.js').create();
  for(const r of recent){r.task.budget=1000;r.health=engine.add(r)}
  const taskLog=recent.map(r=>JSON.stringify(r)).join('\n');
@@ -104,15 +146,26 @@ async function main(){
   assert(await js(`document.querySelectorAll('#branches .record').length===3&&!$('tasks').hidden`));
   assert(await js(`$('alerts').childElementCount===1&&$('alerts').textContent.includes('848 / 1000')`));
   await js(`$('alerts').firstChild.click()`);assert(await js(`$('fields').textContent.includes('432')`));await js(`$('close').click()`);
-  await js(`document.querySelector('#branches .record:last-child').click()`);
-  assert(await js(`$('fields').textContent.includes('-111')`));await js(`$('close').click()`);
+  async function diagnostics(){
+   await js(`$('tasks').open=true;document.querySelector('#branches .record:last-child').click()`);
+   const fields=await js(`$('fields').textContent`);
+   assert(fields.includes('-111'),'tool byte delta');assert.match(fields,/搜索|检索|web[ _-]?search/i,'web_search_call diagnostic');
+   await js(`$('close').click()`);
+  }
+  await diagnostics();
   assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
   for(const width of [390,1440]){
-   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
+   await navigation(width);
+   const light=await preferences('zh','light');
+   const dark=await preferences('en','dark');
+   assert.notEqual(dark,light,'native theme updates rendered colors');
    assert(await js(`document.documentElement.scrollWidth<=innerWidth&&connected`));
-   await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
+   await js(`$('active').firstChild.click();$('close').click()`);
+   await diagnostics();
   }
+  await preferences('zh','light');
   await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
+  await diagnostics();
   assert(await js(`document.querySelectorAll('#branches .record').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   const waitFor=async expression=>{for(let n=0;n<80;n++){

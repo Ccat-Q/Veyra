@@ -3,6 +3,13 @@
 !standalone.cjs
 !native.cjs
 !viewer/
+!console/
+!console/shell.js
+!console/style.css
+!console/manifest.webmanifest
+!console/icon-180.png
+!console/icon-192.png
+!console/icon-512.png
 !viewer/*.js
 !viewer/*.html
 !viewer/*.css

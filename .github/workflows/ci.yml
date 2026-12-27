@@ -43,10 +43,19 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           const base = 'http://127.0.0.1:19085';
-          for (const path of ['/', '/viewer.js', '/chains.js', '/health.js', '/handoff.js', '/receive.js', '/log.js', '/viewer.css']) {
+          for (const path of ['/', '/viewer.js', '/chains.js', '/health.js', '/handoff.js', '/receive.js', '/log.js', '/viewer.css', '/style.css', '/shell.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png']) {
             const r = await fetch(base + path, {signal: AbortSignal.timeout(5000)});
-            assert.equal(r.status, 200);
-            if (path === '/') assert.match(await r.text(), /data-native/);
+            assert.equal(r.status, 200, path);
+            if (path === '/') {
+              const html = await r.text();
+              assert.match(html, /data-native/);
+              assert.match(html, /shell\.js/);
+              assert.ok(!html.includes('../console/'));
+            } else if (path === '/manifest.webmanifest') {
+              const manifest = await r.json();
+              assert.equal(manifest.start_url, '/');
+              assert.equal(manifest.scope, '/');
+            } else assert.ok((await r.arrayBuffer()).byteLength > 0, path);
           }
           const stream = await fetch(base + '/events', {signal: AbortSignal.timeout(5000)});
           assert.equal(stream.status, 200);

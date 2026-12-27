@@ -1,8 +1,20 @@
 # Veyra 架构与安全边界
 
-Veyra 是 Magpie 的运维控制台和 Responses 传输桥。它沿用 Magpie 的管理员登录、模型路由、调用方鉴权和用量记录，不替代网关，也不提供独立的多租户权限系统。默认供应商 ID 是 `ovone`，不是 `veyra`。当前受管模型为 `gpt-6.1-sol`、`gpt-6.2-sol` 和 `gpt-6.3-astra`。
+Veyra 为 Responses 客户端提供独立的传输桥。独立模式不依赖网关；可选的 Magpie 适配器沿用 Magpie 的管理员登录、模型路由、调用方鉴权和用量记录，不替代网关，也不提供独立的多租户权限系统。默认供应商 ID 是 `ovone`，不是 `veyra`。当前受管模型为 `gpt-6.1-sol`、`gpt-6.2-sol` 和 `gpt-6.3-astra`。
 
-## 两条独立的请求路径
+## 控制台与数据源
+
+`console/shell.js` 挂载同一份侧栏、工具栏、语言选择器和移动抽屉。`console/style.css` 定义两种主题与布局。两个入口分别加载观察和管理脚本，避免将管理逻辑、鉴权或网络请求带入本地文件。共享外壳不意味着两个服务共享 Cookie、日志或分支数据库。
+
+| 来源 | 数据路径 | 能做什么 |
+| --- | --- | --- |
+| JSONL | `viewer/index.html` 通过 File API 读取本地文件 | 筛选、查看增量片段和已登记的任务，人工交接；CSP 禁止连接 |
+| Native | `native.cjs` 提供同源 `/events`，按配置提供 `/history` | 实时只读，切到文件时关闭事件流；可重新连接 |
+| Magpie | `server.cjs` 加载 `public/`，`magpie-adapter.cjs` 校验会话和操作 | `observe` 只看状态、记录和实时事件；`manage` 按声明开放运维操作 |
+
+页面根据能力决定显示哪些操作。缺少能力声明不会默认开放管理按钮。服务端仍须独立鉴权，不能信任菜单状态。部署和离线复制方式见[控制台指南](console.md)。
+
+## Magpie 集成的两条请求路径
 
 ```text
 调用方 → Magpie ┬─ Chat 或其他未经过桥的接口 → 上游
@@ -21,7 +33,7 @@ Veyra 是 Magpie 的运维控制台和 Responses 传输桥。它沿用 Magpie �
 | --- | --- | --- |
 | 主桥 `veyra-bridge.service` | `bridge.cjs` | `127.0.0.1:19082`，正常承载 Responses |
 | 备用桥 `veyra-bridge-stage.service` | `bridge.cjs` | `127.0.0.1:19083`，排空期间临时接管 |
-| 面板 `veyra-panel.service` | `server.cjs`、`probe.cjs`、`public/` | `127.0.0.1:19084`，管理 API、静态资源、状态推送、测速和审计 |
+| 面板 `veyra-panel.service` | `server.cjs`、`probe.cjs`、`public/`、`console/` | `127.0.0.1:19084`，管理 API、静态资源、状态推送、测速和审计 |
 | 数据服务 `veyra-data.service` | `data.py` | 本机 Unix 套接字；读取网关用量和归档，维护指标库 |
 | 运维服务 `veyra-ops.service` | `ops.py` | 本机 Unix 套接字；仅接受预定义操作，不接受任意命令、路径或服务名 |
 

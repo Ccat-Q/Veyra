@@ -16,6 +16,7 @@
   <meta name="referrer" content="no-referrer">
   <title>Veyra · 运行控制台</title>
   <link rel="stylesheet" href="./style.css">
+  <script src="./shell.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body>
@@ -25,29 +26,11 @@
     <div class="splash" role="status"><span class="spinner"></span>正在连接控制台…</div>
   </section>
   <div id="shell" hidden>
-    <button id="scrim" aria-label="关闭导航" tabindex="-1" type="button"></button>
-    <aside id="sidebar" aria-label="控制台侧栏">
-      <div class="brand">
-        <svg width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true"><g transform="rotate(-32 16 16)" stroke="currentColor" stroke-width="3.4"><ellipse cx="16" cy="16" rx="13" ry="8"/><ellipse cx="16" cy="16" rx="7.4" ry="13"/></g></svg>
-        <div>Veyra</div>
-        <button id="closeNav" class="icon-btn mobile" title="关闭导航" type="button" aria-label="关闭导航"></button>
-      </div>
-      <nav id="nav" aria-label="主要导航"></nav>
-      <label class="language"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select id="language" aria-label="语言"><option value="auto">跟随浏览器</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
-      <footer id="sideFoot"></footer>
-    </aside>
-    <div id="stage">
-      <header id="topbar">
-        <button class="icon-btn mobile" id="openNav" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false"></button>
-        <div class="crumb"><span>模型网关</span><span class="crumb-sep">/</span><strong id="pageLabel"></strong></div>
-        <div class="toolbar" id="tools"></div>
-      </header>
       <main id="main" tabindex="-1">
         <div id="intro"></div>
         <div id="alerts" aria-live="polite"></div>
         <div id="content" aria-busy="true"></div>
       </main>
-    </div>
   </div>
   <dialog id="dialog" aria-labelledby="dialogTitle"></dialog>
   <div id="toasts" role="status" aria-live="polite" aria-atomic="true"></div>

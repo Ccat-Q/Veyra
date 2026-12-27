@@ -2,30 +2,12 @@
 (() => {
 const $ = id => document.getElementById(id);
 const esc = x => String(x ?? '').replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
-const preferredLanguage=()=>{
- const supported=(navigator.languages?.length?navigator.languages:[navigator.language]).map(x=>x.split('-')[0].toLowerCase());
- return supported.find(x=>x==='zh'||x==='en')||'en';
-};
-let language='auto';
-try{const value=localStorage.getItem('veyra.language');if(['zh','en'].includes(value))language=value}catch{}
-const english=(language==='auto'?preferredLanguage():language)==='en';
+const {english,menu,onLanguage,themeControl,adapter}=VeyraConsole;
 const locale=english?'en':'zh-CN',tr=(zh,en)=>english?en:zh;
-document.documentElement.lang=locale;
-const picker=$('language');
-picker.value=language;
-picker.options[0].textContent=tr('跟随浏览器','Browser default');
-picker.onchange=()=>{
- try{localStorage.setItem('veyra.language',picker.value)}catch{picker.value=language;toast(tr('浏览器无法保存语言设置','Unable to save language preference'));return}
- location.reload();
-};
-window.addEventListener('languagechange',()=>{if(language==='auto'&&(preferredLanguage()==='en')!==english&&!$('dialog').open)location.reload()});
+onLanguage(()=>location.reload(),()=>toast(tr('浏览器无法保存语言设置','Unable to save language preference')));
 if(english){
- document.title='Veyra console';
- document.querySelector('.skip').textContent='Skip to content';
+ document.title='Veyra console';$('gate').ariaLabel='Connect to console';
  document.querySelector('.splash').lastChild.textContent='Connecting…';
- document.querySelector('.crumb span').textContent='Gateway';
- for(const [id,label] of Object.entries({language:'Language',gate:'Connect to console',scrim:'Close navigation',sidebar:'Sidebar',closeNav:'Close navigation',nav:'Main navigation',openNav:'Open navigation'}))$(id).setAttribute('aria-label',label);
- $('closeNav').title='Close navigation';
 }
 const events={
  model_not_configured:tr('当前提供商未配置此模型或接口','Model or endpoint not configured for this provider'),
@@ -184,12 +166,8 @@ const dl=items=>`<dl class="dl">${items.map(([n,v])=>`<div><dt>${esc(n)}</dt><dd
 const tile=(name,value,sub)=>`<section class="tile"><div class="line">${esc(name)}</div><div class="num">${esc(value)}</div><small>${esc(sub)}</small></section>`;
 const title=(name,sub='',extra='')=>`<div class="section-title"><div><h2>${esc(name)}</h2>${sub?`<p class="caption">${esc(sub)}</p>`:''}</div>${extra}</div>`;
 const table=(heads,trs)=>`<div class="table-wrap"><table><thead><tr>${heads.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${trs.map(({cells,attrs=''})=>`<tr ${attrs}>${cells.map((cell,i)=>`<td data-label="${esc(heads[i])}" class="${Array.isArray(cell)?cell[1]:''}">${Array.isArray(cell)?cell[0]:cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-function allows(op){return !state?.source||state.source.capabilities?.includes(op)===true}
-function showPage(name){
- if(['home','history'].includes(name))return true;
- if(name==='audit')return !state?.source||state.source.access==='manage';
- return allows(({route:'route',providers:'provider',test:'quote',live:'events'})[name]);
-}
+const allows=op=>adapter('magpie',state?.source).allows(op);
+const showPage=name=>adapter('magpie',state?.source).page(name);
 const pageFromHash=()=>Object.hasOwn(pageNames,location.hash.slice(1))?location.hash.slice(1):'home';
 const modelList=['gpt-6.1-sol','gpt-6.2-sol','gpt-6.3-astra'];
 let page=pageFromHash(),minutes='60',index=1,metric='latency',state=null,refreshId=0,updated=0,stale='',busy=false,posting=false,live=false,stream=null,liveTick=0,activeSource=0,toastTimer,modalConfirm=null,archiveCtrl=null,currentDialog=null,quoteData=null,quoteError='',quoting=false,quoteNo=0;
@@ -202,11 +180,6 @@ const slow=r=>elapsed(r)>=60000;
 const inProgress=()=>state?.ops?.stage&&!['idle','done','complete','completed','ready','failed','error','cancelled'].includes(state.ops.stage);
 const isError=r=>r.status>=400 || ['failed','error','cancelled','canceled','timeout'].includes(r.stage);
 function toast(msg){clearTimeout(toastTimer);$('toasts').textContent=msg;toastTimer=setTimeout(()=>{$('toasts').textContent='';},3800);}
-const scheme=matchMedia('(prefers-color-scheme: dark)');
-const choices={auto:tr('跟随系统','System'),light:tr('浅色','Light'),dark:tr('深色','Dark')};
-let pref='auto';try{let v=localStorage.getItem('veyra.scheme.v2');if(Object.hasOwn(choices,v))pref=v}catch{}
-function applyScheme(){document.documentElement.classList.toggle('dark',pref==='dark'||(pref==='auto'&&scheme.matches))}
-applyScheme();scheme.addEventListener('change',applyScheme);
 function gate(message,auth=false){
   stopEvents();$('shell').hidden=true;$('gate').hidden=false;closeDialog();menu(false);
   $('gate').innerHTML=`<div class="login stack"><h1>${tr('Veyra 控制台','Veyra console')}</h1>${notice(message,'warn')}<div class="actions">${auth?tr('<a href="/" class="btn primary">回主站登录</a>','<a href="/" class="btn primary">Sign in to Magpie</a>'):''}${button('refresh',tr('重新连接','Reconnect'),'btn','refresh')}</div></div>`;
@@ -253,40 +226,12 @@ async function refresh(manual=false){
   }catch(e){if(seq!==refreshId)return;stale=e.message;if(!state&&$('gate').querySelector('.splash'))gate(stale);else if($('shell').hidden&&manual)toast(stale);}
   finally{if(seq===refreshId){busy=false;if(state&&!$('shell').hidden)render();}}
 }
-const compactNav=matchMedia('(max-width:970px)');
-function menu(open){
- const wasOpen=document.body.classList.contains('menu');
- document.body.classList.toggle('menu',open);
- $('openNav').setAttribute('aria-expanded',String(open));
- $('stage').inert=open;
- document.querySelector('.skip').inert=open;
- $('sidebar').inert=compactNav.matches&&!open;
- if(open)$('closeNav').focus({preventScroll:true});
- else if(wasOpen&&compactNav.matches)$('openNav').focus({preventScroll:true});
-}
-compactNav.addEventListener('change',()=>menu(false));
-menu(false);
-let swipeStart;
-$('shell').addEventListener('touchstart',e=>{
- swipeStart=null;
- if(!compactNav.matches||e.touches.length!==1||$('dialog').open)return;
- const {clientX:x,clientY:y}=e.touches[0],open=document.body.classList.contains('menu');
- if(!open&&(x>32||e.target.closest('input,select,textarea,button,a,[role="slider"]')))return;
- swipeStart={x,y,open};
-},{passive:true});
-$('shell').addEventListener('touchcancel',()=>{swipeStart=null});
-$('shell').addEventListener('touchend',e=>{
- const start=swipeStart;swipeStart=null;
- if(!start||!compactNav.matches||$('dialog').open||e.touches.length)return;
- const dx=e.changedTouches[0].clientX-start.x,dy=e.changedTouches[0].clientY-start.y;
- if((start.open?-dx:dx)>54&&Math.abs(dx)>2*Math.abs(dy))menu(!start.open);
-},{passive:true});
 function navigate(){page=pageFromHash();if(state&&!showPage(page))page='home';menu(false);closeDialog();index=1;render();window.scrollTo(0,0);$('main').focus({preventScroll:true});}
 function renderHealth(){
   if(!state||$('shell').hidden)return;
   const eventOk=live&&Date.now()-liveTick<35000,slowN=active().filter(slow).length;
   const status=stale?tr('数据过期','Stale'):eventOk?tr('实时','Live'):tr('定时更新','Polling');
-  const tools=`${state.source?.access==='observe'?pill(tr('只读','Read only'),'info'):''}${pill(status,stale?'warn':eventOk?'ok':'info')}<span class="muted desktop">${dt(updated,'time')}${tr(' 更新',' updated')}</span>${ib('refresh',tr('刷新数据','Refresh'),'refresh',busy)}<label class="scheme" title="${tr('主题 · ','Theme · ')}${choices[pref]}">${pref==='auto'?'<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"><rect x="1.5" y="2" width="13" height="9" rx="1.5"/><path d="M8 11v3m-4 0h8"/></svg>':icon(pref==='dark'?'moon':'sun',16)}<span>${choices[pref]}</span>${select('scheme',tr('页面主题','Theme'),choices,pref)}</label>`;
+  const tools=`${state.source?.access==='observe'?pill(tr('只读','Read only'),'info'):''}${pill(status,stale?'warn':eventOk?'ok':'info')}<span class="muted desktop">${dt(updated,'time')}${tr(' 更新',' updated')}</span>${ib('refresh',tr('刷新数据','Refresh'),'refresh',busy)}${themeControl()}`;
   if($('tools').innerHTML!==tools)$('tools').innerHTML=tools;
   if($('navCount'))$('navCount').textContent=String(active().length);
   const bridges=Array.isArray(state.bridges)?state.bridges:[];
@@ -659,15 +604,10 @@ function handle(el){
  case 'stop':{const t=state.tests[Number(el.dataset.test)];if(t)confirmAction('stop',{id:t.id},tr('停止当前测试？','Stop this test?'),dl([[tr('模型','Model'),t.model],[tr('开始时间','Start time'),dt(t.time)]]),tr('后续步骤将取消，已发送的请求可能仍然计费。','Remaining steps will be canceled. Requests already sent may still incur charges.'),tr('确认停止','Stop test'));break;}
  }
 }
-$('openNav').innerHTML=icon('menu');$('closeNav').innerHTML=icon('close');
-$('openNav').onclick=()=>menu(true);$('closeNav').onclick=$('scrim').onclick=()=>menu(false);
-$('nav').onclick=e=>{if(e.target.closest('a'))menu(false);};
 $('dialog').oncancel=e=>{e.preventDefault();if(!posting)closeDialog();};
 $('dialog').onclick=e=>{if(e.target!==$('dialog')||posting)return;let r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeDialog();};
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('menu')){menu(false);$('openNav').focus();}});
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act],[data-row]');if(el&&!el.disabled)handle(el);});
 document.addEventListener('change',e=>{const el=e.target;
- if(el.id==='scheme'){pref=el.value;try{localStorage.setItem('veyra.scheme.v2',pref)}catch{}applyScheme();renderHealth();$('scheme')?.focus();return;}
  if(el.id==='range'){minutes=el.value;index=1;refresh(true);return;}
  if(el.dataset.filter){criteria[el.dataset.filter]=el.value;index=1;redraw();}
  if(el.dataset.route!=null){draftRoutes[models()[Number(el.dataset.route)]]=el.value;redraw();}

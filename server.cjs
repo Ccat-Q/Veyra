@@ -38,7 +38,7 @@ async function serve(req,res){
  if(!u.pathname.startsWith('/veyra/')||!['GET','POST'].includes(req.method))invalid('无此接口',404);
  const installAssets={'manifest.webmanifest':'application/manifest+json','icon-180.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'};
  if(req.method==='GET' && Object.hasOwn(installAssets,route)){
-  const asset=fs.readFileSync(path.join(__dirname,'public',route));
+  const asset=fs.readFileSync(path.join(__dirname,'console',route));
   return res.writeHead(200,{'content-type':installAssets[route]}).end(asset);
  }
  const cookie=adapter.session(req.headers.cookie);
@@ -46,7 +46,14 @@ async function serve(req,res){
  if(api)adapter.requireAccess(op);
  const csrf=crypto.createHmac('sha256',secret).update(cookie).digest('hex');
  if(req.method==='GET'){
-  if(!api){let file={'':'index.html','index.html':'index.html','style.css':'style.css','app.js':'app.js'}[route];if(typeof file!=='string')invalid('未找到页面',404);return res.writeHead(200,{'content-type':({'html':'text/html','css':'text/css','js':'text/javascript'}[file.split('.').at(-1)])+'; charset=utf-8'}).end(fs.readFileSync(path.join(__dirname,'public',file)))}
+  if(!api){
+   const file=route||'index.html';
+   const files={'index.html':'public','app.js':'public','shell.js':'console','style.css':'console'};
+   if(!Object.hasOwn(files,file))invalid('未找到页面',404);
+   const mime={'html':'text/html','css':'text/css','js':'text/javascript'}[file.split('.').at(-1)];
+   const asset=fs.readFileSync(path.join(__dirname,files[file],file));
+   return res.writeHead(200,{'content-type':mime+'; charset=utf-8'}).end(asset);
+  }
   if(op==='events'){
    if(streams.size>=24)invalid('实时连接过多',429);res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'});res.write('retry: 3500\ndata: '+JSON.stringify(current)+'\n\n');streams.add(res);let timer=setInterval(async()=>{if(!await auth(cookie))res.end()},15000);res.once('close',()=>{clearInterval(timer);streams.delete(res)});return
   }

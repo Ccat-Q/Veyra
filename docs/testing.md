@@ -5,7 +5,7 @@
 在仓库根目录执行，失败时先排查该层，不要通过向真实供应商发请求代替单元测试。
 
 ```sh
-node --test bridge-test.cjs providers-test.cjs
+node --test *-test.cjs
 python3 -I -B ops-test.py
 python3 -B data-test.py
 ```
@@ -28,3 +28,12 @@ python3 -B data-test.py
 先按[运维手册](operations.md)只读检查。`smoke.cjs` 仅用于受信任的目标主机，需要通过本机安全环境传入 `MAGPIE_WEB_KEY` 和 `VEYRA_ORIGIN`。不要把管理凭据写进命令历史、仓库或输出日志。默认检查环回面板，可传入与设置的 HTTPS 源完全一致的 `/veyra/` 地址。该脚本会建立管理会话并请求报价，可能产生审计记录，但不会执行付费推理或修改路由。
 
 `check-marker.py` 是独立的 Magpie 集成实验，需要仅有回环设备的隔离网络与对应的本机 Magpie 二进制。不要在生产网络启动额外网关。控制台中确认运行性能测试则会发送计费请求，需另行授权。
+
+## Native 与离线入口
+
+```sh
+systemd-run --quiet --wait --pipe -p PrivateNetwork=yes -p PrivateTmp=yes \
+  -p ProtectSystem=strict /usr/bin/node "$PWD/qa91/viewer.cjs"
+```
+
+同一 Chrome 环境检查 `file://` 和 Native，包括语言、主题、移动抽屉、分支导航、差异类型、分页、SSE 切换和交接文件下载回读。要重建 README 截图，在 `/usr/bin/node` 前加 `-p ReadWritePaths="$PWD/docs/images" --setenv=VEYRA_SHOT="$PWD/docs/images/transport.png"`。只使用合成数据。`native-test.cjs` 另检查两端共享资源、未授权请求、CSP 和清单作用域。

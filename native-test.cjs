@@ -38,3 +38,39 @@ test('in-flight becomes history over SSE, without bearer, input, output or upstr
  }
  assert(done);assert.match(await (await req).text(),/PRIVATE_OUTPUT/);
 });
+test('flat shared asset routes: native PWA, authenticated Magpie shell, offline CSP',async t=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const original=fs.readFileSync(path.join(__dirname,'viewer','index.html'),'utf8');
+ assert.match(original,/connect-src 'none'/);assert.match(original,/\.\.\/console\/shell\.js/);
+ const local=await start(t,()=>({active:[],recent:[]}));
+ const request=global.fetch;
+ const oldAccess=process.env.VEYRA_ACCESS, oldOrigin=process.env.VEYRA_ORIGIN;
+ process.env.VEYRA_ACCESS='observe';process.env.VEYRA_ORIGIN='https://example.org';
+ global.fetch=async(url,options)=>{
+  assert.equal(url,'http://127.0.0.1:9080/api/state');
+  assert.equal(options.headers.cookie,['magpie_web_3430','fixture'].join('='));
+  return {status:200};
+ };
+ t.after(()=>{global.fetch=request;for(const [k,v] of [['VEYRA_ACCESS',oldAccess],['VEYRA_ORIGIN',oldOrigin]]){if(v==null)delete process.env[k];else process.env[k]=v}});
+ const panel=require('./server.cjs');panel.listen(0,'127.0.0.1');await once(panel,'listening');t.after(()=>panel.close());
+ const base=`http://127.0.0.1:${panel.address().port}/veyra/`,login={headers:{cookie:['magpie_web_3430','fixture'].join('=')}};
+ for(const [entry,options,scope] of [[local+'/',{},'/'],[base,login,'/veyra/']]){
+  const response=await request(entry,options),html=await response.text();
+  assert.equal(response.status,200);assert.doesNotMatch(html,/\.\.\/console\//);
+  for(const asset of ['style.css','shell.js','manifest.webmanifest','icon-180.png','icon-192.png'])assert(html.includes('./'+asset));
+  if(scope==='/')for(const directive of ['manifest-src','img-src','connect-src']){
+   assert(response.headers.get('content-security-policy').includes(directive+" 'self'"));
+   assert(html.includes(directive+" 'self'"));
+  }
+  const manifest=await request(entry+'manifest.webmanifest');
+  assert.match(manifest.headers.get('content-type'),/^application\/manifest\+json/);
+  const m=await manifest.json();assert.equal(m.scope,scope);assert.equal(m.start_url,scope);assert.equal(m.id,scope);
+  for(const [asset,mime] of Object.entries({'shell.js':'text/javascript','style.css':'text/css','icon-180.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'})){
+   const r=await request(entry+asset,asset.endsWith('.png')?{}:options);
+   assert.equal(r.status,200);assert.equal(r.headers.get('content-type').split(';')[0],mime);
+   assert.deepEqual(Buffer.from(await r.arrayBuffer()),fs.readFileSync(path.join(__dirname,'console',asset)));
+  }
+  for(const name of ['console/style.css','console/shell.js','server.cjs','constructor','__proto__','%2e%2e%2fserver.cjs'])assert.equal((await request(entry+name,options)).status,404);
+ }
+ for(const asset of ['app.js','style.css','shell.js'])assert.equal((await request(base+asset)).status,401);
+});

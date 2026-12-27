@@ -1,72 +1,90 @@
-# Veyra
+<div align="center">
+  <img src="console/icon-192.png" width="72" height="72" alt="">
+  <h1>Veyra</h1>
+  <p><strong>面向 AI Agent 的 Responses 传输控制面</strong></p>
+  <p>查看每轮请求走了哪条路径、为什么回退，以及何时可以安全续传。</p>
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+  [![CI](https://github.com/Ccat-Q/Veyra/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ccat-Q/Veyra/actions/workflows/ci.yml)
+  [![Node.js 24](https://img.shields.io/badge/Node.js-24-23654d)](https://nodejs.org/)
+  [![Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-495365)](LICENSE)
 
-Veyra 是面向 AI Agent 的 Responses 传输控制面。它在已有客户端或网关与上游之间选择 WebSocket 或 HTTP，验证增量续传条件，并记录请求耗时与回退原因。不负责协议翻译、用户账户或计费结算。
+  [本地演示](#本地演示) · [接入独立桥](docs/standalone.md) · [控制台](docs/console.md) · [架构](docs/architecture.md) · [路线图](docs/roadmap.md)
+</div>
 
-## v0.1.0 开发预览：独立桥
+![Veyra 离线控制台：三轮请求、一次增量续传和一次全量回退](docs/images/transport.png)
 
-只需 Node.js 24，不需要 Magpie、管理后台或 npm 安装。以下命令都在本机运行，不需要 API Key，不访问真实上游：
+*本地演示的真实浏览器截图。上游为模拟服务，耗时不代表线上性能。*
+
+## 本地演示
+
+有 **Node.js 24** 就能运行。不需要 API Key、Magpie 或 `npm install`。
 
 ```sh
-node demo.cjs
-node demo.cjs --jsonl | node inspect.cjs
+git clone https://github.com/Ccat-Q/Veyra.git
+cd Veyra
+node demo.cjs --jsonl > demo.jsonl
 ```
 
-第一条命令演示完整历史、增量续传和上游明确拒绝旧 ID 后的安全回退。第二条将三轮请求汇总为协议分布和阶段耗时。见[演示与十分钟接入验收](docs/acceptance.md)。
+用 Chrome 打开本地仓库中的 `viewer/index.html`，拖入 `demo.jsonl`。也可以直接在终端运行 `node demo.cjs --jsonl | node inspect.cjs`。
 
-要接入实际客户端，请先替换示例地址与模型，参阅[独立桥快速启动](docs/standalone.md)。[开发路线图](docs/roadmap.md)列出了正式发布门槛。尚未认证第二个真实上游。
+| 同一任务的三轮请求 | 实际传输 | 如何判断 |
+| :--- | :--- | :--- |
+| 第一轮 · 建立上下文 | WebSocket · Full | 没有可复用的上游状态，发送完整输入 |
+| 第二轮 · 继续对话 | WebSocket · Delta | 历史前缀和工具调用映射通过校验，只发送新增部分 |
+| 第三轮 · 旧状态失效 | SSE · Full | 上游明确拒绝旧 ID，改发完整输入 |
 
-## v0.4.0 开发预览：检查点与交接
+展开 **任务分支** 能看到三轮，展开 **增量片段** 只能看到前两轮。前者由客户端登记，后者要有可验证的传输关系。这一区别能帮你判断：任务还在继续，传输上下文却已经断了。
 
-在离线或实时查看器的「任务分支」里点击「创建检查点」，填写目标、已验证成果及依据、工作区版本和下一步，审阅后下载 Markdown 或 JSON。内容只在本地浏览器处理。检查点截取当前记录窗口，不会暂停 Agent、迁移连接或自动恢复工具执行。接收方打开「接收交接包」，选择 JSON 进行本地校验与审阅，支持同分支对比和生成可复制的接手说明。参阅[交接指南](docs/handoff.md)。
+> **安全边界**　连接中断不等于请求没有执行。如果上游是否已执行无法确认，Veyra 不会盲目重放。详见[传输与安全设计](docs/architecture.md)。
 
-## v0.3.0 开发预览：任务分支与增量片段
+## 接入自己的客户端
 
-**可选会话历史**：启用 [SQLite 会话存储](docs/tasks.md#可选-sqlite-会话存储) 后，可按分支追溯已登记请求，重启后恢复任务关系和用量。不会恢复旧连接或自动重发请求。默认不写库。
+```sh
+node standalone.cjs examples/veyra.json --check
+node standalone.cjs examples/veyra.json
+```
 
-**分支提示**：在已登记的任务中查看输入突增、缓存读取率下降、连续全量、疑似重复工具结果与 Token 预算。运行下面的三轮演示后，展开「分支提示」即可看到第二轮达到 848 / 1,000 Token 的模拟提醒。点击可回看触发请求。所有规则只读，不会自动重试或切换模型。详见[规则与限制](docs/tasks.md#分支健康提示)。
+示例启动后，打开 [Native 控制台](http://127.0.0.1:19085/)。首次列表为空是正常的，本地演示运行在独立进程中。示例上游是占位地址，**不能用来推理**。按[独立桥指南](docs/standalone.md)配置真实上游和模型，再将客户端的 Responses 请求指向 `http://127.0.0.1:19082/v1/responses`。
 
-可选的[本地任务登记](docs/tasks.md)把客户端确认的任务分支与桥验证的增量链分开显示。演示中三轮属于同一任务，但只有前两轮共享增量链。请求详情可查看全量发送原因、差异位置与工具结果字节变化。
+```text
+Agent 或已有网关  →  Veyra  →  上游 Responses API
+                     │         WebSocket 或 HTTPS
+                     ├─ 实时事件 → Native 只读控制台
+                     └─ 本地日志 → JSONL 离线查看
+```
 
-运行 `node demo.cjs --jsonl > demo.jsonl`，在下方实时控制台或离线查看器打开文件，展开「增量片段」。前两轮组成一个片段，第三轮因上游找不到旧状态而改发全量，不再归入该片段。点击每轮可检查输入、输出、缓存读取与阶段耗时。
+Veyra 负责传输选择、续传校验和诊断。鉴权、协议转换、租户管理和计费结算留给现有系统。独立桥与控制台均建议只绑定回环地址。
 
-这是**传输续接证据**，不是完整 Agent 任务，也不是费用估算。旧版记录仍可查看。详见[数据口径](docs/standalone.md#6-增量片段与用量)。
+## 一套控制台，三个入口
 
-## v0.2.0 开发预览：独立实时控制台
+| 你想做什么 | 从哪里开始 | 权限边界 |
+| :--- | :--- | :--- |
+| 排查已有请求、审阅交接包 | [JSONL 离线入口](docs/console.md#离线检查一次回退) | 浏览器本地读取，不上传 |
+| 看实时请求、耗时和分支历史 | [Native 独立桥](docs/standalone.md) | 只读，SQLite 历史可选 |
+| 查看网关用量、管理路由和提供商 | [Magpie 适配器](docs/deployment.md) | 复用登录，可限制为 `observe` |
 
-使用 Node 24 在项目根目录运行 `node standalone.cjs examples/veyra.json`，再打开 [本机控制台](http://127.0.0.1:19085/)。不需要 Magpie 或数据库。示例上游不提供推理，首次启动列表为空。运行 `node demo.cjs --jsonl > demo.jsonl`，选择生成的文件即可体验筛选和详情，再点「返回实时」切回当前进程。
+三个入口共用中英文、明暗主题和移动导航。只有在线入口提供安装清单。不同来源各自保存数据，切换界面不会授予额外权限。
 
-控制台不带登录，只适合可信本机。`consolePort` 省略或设为 `0` 即关闭。请勿将控制台暴露到公网。配置及 Docker 注意事项见[独立桥快速启动](docs/standalone.md)。
+<details>
+<summary><strong>查看 Magpie 运维与提供商界面</strong>（模拟数据）</summary>
 
-### 离线只读控制台
+![Magpie 适配器的请求与用量概览](docs/images/overview.png)
 
-下载源码并解压，保留 `viewer/` 内的四个文件，直接用 Chrome 打开 [viewer/index.html](viewer/index.html)。不需要服务器或 Magpie 登录。选择或拖入独立桥 JSONL，或先在根目录运行 `node demo.cjs --jsonl > demo.jsonl`。文件在浏览器中处理，清除或关闭页面即可丢弃当前视图。
+提供商档案独立保存，可从 Magpie 或 JSON 预览导入。导入不复制原始密钥，也不会自动改变桥的上游。端点变更需要部署管理员批准[配置快照](docs/providers.md)。
 
-顶部统计覆盖所有有效记录，列表按文件逆序显示最后 1,000 条有效请求，每页 20 条。筛选只影响列表。点击请求查看阶段耗时与回退原因。单行超过 65,536 个字符按无效记录处理。使用近期版本的 Chrome；不支持直接读取普通网关日志、完整归档或带容器前缀的内容。
+![独立提供商档案与导入入口](docs/images/providers.png)
 
-## Magpie 集成模式
+</details>
 
-`VEYRA_ACCESS=observe` 可将整套面板限制为概览、实时请求和历史记录。默认 `manage` 保留管理功能。见[访问模式与权限边界](docs/deployment.md)。
+## 长任务与交接
 
-现有控制台提供请求追踪、性能测试、路由和主备维护；它仍依赖 Magpie。下图不是独立桥的启动页面。
+- **确认归属**：[本地任务登记](docs/tasks.md)使用一次性票据区分任务与分支，不根据相邻请求猜测身份。
+- **定位异常**：跟踪输入增长、缓存下降、连续全量请求、重复工具调用和预算。提示只提供证据，不会自动切换模型或取消任务。
+- **人工移交**：[导出 Markdown 或 JSON](docs/handoff.md)，核对已验证结果、未完成事项和风险。导入 JSON 只供审阅，不会执行其中的指令。
 
-![Veyra 中文运行总览，使用模拟请求数据](docs/images/overview.png)
+## 工程与验证
 
-> 当前版本面向单机 Linux 和单管理员环境。Veyra 复用 Magpie 登录，不是独立的模型供应商或通用 API 网关。截图使用模拟数据，不代表真实性能。
-
-## 从一次慢请求开始
-
-1. 打开 **运行总览**，比较首字延迟 P50、请求量和完成率。趋势图支持键盘左右键查看各时间点。
-2. 在 **实时请求** 中按模型、调用方和协议筛选。请求等待满 60 秒后可手动中断，系统不会因为等待时间长就自动取消。
-3. 在 **请求历史** 查看脱敏、首事件、推理、首段正文与工具调用时间。仅在需要时加载脱敏归档，查看动作会被审计。
-4. 在 **路由管理** 预览并提交策略变更。需要验证时，可在 **性能测试** 比较 WebSocket 和 SSE，随后在 **操作审计** 核对操作结果。
-
-报价不发起推理。**确认运行测试会产生真实费用**。增量传输比例反映发送方式，不等于缓存命中率或账单节省比例。
-
-## 快速验证源码
-
-在项目根目录运行。建议 Linux、Node.js 24 和 Python 3.11+，无需安装 npm 或 pip 依赖。
+[接入验收](docs/acceptance.md) · [测试说明](docs/testing.md) · [运维手册](docs/operations.md) · [提供商配置](docs/providers.md) · [开发计划](docs/roadmap.md)
 
 ```sh
 node --test *-test.cjs
@@ -74,31 +92,6 @@ python3 -I -B ops-test.py
 python3 -B data-test.py
 ```
 
-以上测试使用合成数据和临时资源，不依赖真实网关或供应商凭据。完整的中英文浏览器测试另需 systemd 和 Chrome，见[测试说明](docs/testing.md)。直接打开静态 HTML 无法完成登录或获取数据。
+当前为开发预览。路线图里的版本号是开发里程碑。第二个独立真实上游、非作者首次安装和真实跨客户端任务交接仍待验证。请勿在 Issue 或提交中附带密钥、真实请求正文或未经脱敏的归档。
 
-## 独立提供商配置
-
-在 **提供商** 页面手动创建档案，或从 Magpie 和 JSON 预览导入。档案独立保存，导入不复制密钥，也不改写网关配置。桥默认使用内置上游，另选端点需要部署管理员批准快照。见[配置与绑定](docs/providers.md)。
-
-![提供商页面（模拟数据）](docs/images/providers.png)
-
-## 使用和部署
-
-- [部署指南](docs/deployment.md)：准备账号、环境文件、凭据与反向代理，按顺序接入现有 Magpie。
-- [架构与安全边界](docs/architecture.md)：了解主备桥、增量传输、遥测关联及权限隔离。
-- [运维手册](docs/operations.md)：检查服务、回滚路由、排空重启、迁移和排障。
-- [测试说明](docs/testing.md)：区分离线回归、浏览器验收与已部署环境检查。
-
-部署后，先登录 Magpie，再访问同站点的 `/veyra/`。界面默认跟随浏览器语言和系统主题，也可分别指定简体中文、English、浅色或深色。手机上从左边缘右滑打开导航。支持通过浏览器安装到桌面，运维数据不离线缓存。
-
-## 适用范围
-
-[长会话守护与 Session SDK 评估](docs/session-roadmap.md)是设计提案，不属于当前已交付功能。
-
-Magpie 集成当前受管模型为 `gpt-6.1-sol`、`gpt-6.2-sol` 和 `gpt-6.3-astra`。`VEYRA_PROVIDER` 指定 Magpie 内的供应商 ID，不会更改桥连接的上游地址。接入其他上游前，需要单独验证协议、工具调用、计费和回退行为。
-
-服务模板不是一键安装脚本。发布源码前请检查本地更改，不要提交登录信息、网关配置、数据库、请求归档或真实用户截图。
-
-## 许可证
-
-Veyra 采用 [Apache License 2.0](LICENSE)。SPDX 标识符：`Apache-2.0`。
+[Apache License 2.0](LICENSE) · Copyright 2026 Ccat_Q

@@ -16,11 +16,14 @@
 | 源文件 | 目标 |
 | --- | --- |
 | `server.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
-| `public/`（含 PNG 与 Manifest） | `/opt/veyra-console/public/` |
+| `console/`（共享脚本、样式、PNG 和清单） | `/opt/veyra-console/console/` |
+| `public/`（Magpie 入口和页面逻辑） | `/opt/veyra-console/public/` |
 | `units/*.service` | `/etc/systemd/system/` |
 | `veyra-console.inc` | `/etc/veyra/veyra-console.inc` |
 
 模板使用 `/var/lib/magpie` 作为网关配置目录。若实际路径不同，一起调整 `ops.py` 的 `CFG`、运维单元的 `ReadWritePaths` 和数据单元的两处 `BindReadOnlyPaths` 源路径。确认 `settings.json`、`providers.json`、`usage.jsonl` 与 `request-archive/` 的实际位置。不要为迁就模板搬动正在运行的数据库或放宽目录权限。
+
+升级时一起更新 `server.cjs`、`public/` 和 `console/`，不要把两个目录平铺合并。保持 `/veyra/` 前缀和尾部斜线，登录后验证 `./shell.js` 和 `./style.css` 均成功返回。若回滚，三个部分一起回滚。见[安装说明](console.md)。
 
 ## 3. 配置身份和凭据
 

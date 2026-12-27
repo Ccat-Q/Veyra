@@ -5,7 +5,7 @@ let feed=null,connected=false,active=[];
 let historyEnabled=false,archive=null;
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 const $=id=>document.getElementById(id);
-let en=!navigator.language.startsWith('zh'),rows=[],stats,filename='',page=0,busy=false,failed=false;
+let en=VeyraConsole.english,rows=[],stats,filename='',page=0,busy=false,failed=false;
 const t=(zh,english)=>en?english:zh;
 const text=(id,s)=>$(id).textContent=s;
 const ms=n=>Number.isFinite(n)?n+' ms':'—';
@@ -16,25 +16,55 @@ let selected=null;
 function details(r){
  selected=r.id;
  text('subtitle',t('请求详情','Request details'));$('close').ariaLabel=t('关闭','Close');$('fields').replaceChildren();
- for(const [k,v] of [['ID',r.id],[t('开始时间','Started'),date(r.start)],[t('模型','Model'),r.model],[t('状态','Status'),stage(r)],[t('输入 Token','Input tokens'),r.usage?.input],[t('输出 Token','Output tokens'),r.usage?.output],[t('缓存读取','Cached tokens'),r.usage?.cached],['HTTP',r.status],[t('传输','Transport'),r.transport],[t('模式','Mode'),r.mode],[t('全量原因','Full reason'),reasonLabel(r.fullReason)],[t('首个差异位置（从 0 开始）','First difference (zero-based)'),r.diffIndex],[t('工具结果字节变化','Tool byte change'),r.toolBytesDelta],[t('回退原因','Fallback'),r.fallback],[t('结束原因','Reason'),r.reason==='response.completed'?t('请求已完成','Request completed'):r.reason],[t('工具 ID 重映射','Tool ID remap'),r.remap?t('是','Yes'):t('否','No')],[t('首事件','First event'),ms(r.firstEventMs)],[t('推理','Reasoning'),ms(r.reasoningMs)],[t('首正文','First text'),ms(r.textMs)],[t('首工具','First tool'),ms(r.toolMs)],[t('总耗时','Total'),ms(r.totalMs)],[t('接收字节','Bytes in'),r.bytesIn],[t('末次发送字节','Last send bytes'),r.bytesOut]])$('fields').append(el('dt',k),el('dd',v??'—'));
+ for(const [k,v] of [['ID',r.id],[t('开始时间','Started'),date(r.start)],[t('模型','Model'),r.model],[t('状态','Status'),stage(r)],[t('输入 Token','Input tokens'),r.usage?.input],[t('输出 Token','Output tokens'),r.usage?.output],[t('缓存读取','Cached tokens'),r.usage?.cached],['HTTP',r.status],[t('传输','Transport'),r.transport],[t('模式','Mode'),r.mode],[t('全量原因','Full reason'),reasonLabel(r.fullReason)],[t('差异类型','Difference type'),r.diffKind],[t('首个差异位置（从 0 开始）','First difference (zero-based)'),r.diffIndex],[t('工具结果字节变化','Tool byte change'),r.toolBytesDelta],[t('回退原因','Fallback'),r.fallback],[t('结束原因','Reason'),r.reason==='response.completed'?t('请求已完成','Request completed'):r.reason],[t('工具 ID 重映射','Tool ID remap'),r.remap?t('是','Yes'):t('否','No')],[t('首事件','First event'),ms(r.firstEventMs)],[t('推理','Reasoning'),ms(r.reasoningMs)],[t('首正文','First text'),ms(r.textMs)],[t('首工具','First tool'),ms(r.toolMs)],[t('总耗时','Total'),ms(r.totalMs)],[t('接收字节','Bytes in'),r.bytesIn],[t('末次发送字节','Last send bytes'),r.bytesOut]])$('fields').append(el('dt',k),el('dd',v??'—'));
  if(!$('details').open)$('details').showModal();
 }
+let current='drop',lastLinks='';
+function navigation(hasRows){
+ const pages=[['drop',t('概览','Overview'),'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z']];
+ if(!$('stream').hidden)pages.push(['stream',t('实时请求','In flight'),'M2 12h5l3-9 4 18 3-9h5']);
+ if(hasRows){
+  pages.push(['history',t('请求记录','Requests'),'M3 5h18M3 12h18M3 19h18']);
+  if(!$('tasks').hidden)pages.push(['tasks',t('任务分支','Branches'),'M6 3v18M6 14Q18 14 18 5M15 5h6']);
+  if(!$('health').hidden)pages.push(['health',t('分支提示','Alerts'),'M12 3L2 21h20zM12 9v5m0 2v2']);
+  pages.push(['chains',t('增量片段','Delta chains'),'M9 15l6-6M7 10l-3 3a5 5 0 0 0 7 7l3-3M17 14l3-3a5 5 0 0 0-7-7l-3 3']);
+ }
+ if(!pages.some(([id])=>id===current))current='drop';
+ const links=pages.map(([id,label,path])=>`<a href="#${id}"${id===current?' aria-current="location"':''}>${VeyraConsole.glyph(path)}<span>${label}</span></a>`).join('');
+ if(lastLinks!==links){$('nav').innerHTML=links;lastLinks=links}
+ text('pageLabel',pages.find(([id])=>id===current)[1]);
+}
+$('nav').addEventListener('click',event=>{
+ const link=event.target.closest('a');if(!link)return;
+ event.preventDefault();current=link.hash.slice(1);
+ const target=$(current);if(target.matches('details'))target.open=true;
+ target.tabIndex=-1;target.focus({preventScroll:true});target.scrollIntoView();navigation(!$('panel').hidden);
+});
+$('tools').innerHTML='<span id="local" class="muted" role="status"></span>'+VeyraConsole.themeControl();
 function render(){
- renderExports();document.documentElement.lang=en?'en':'zh-CN';text('lang',t('English','简体中文'));text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('importCheck',t('接收交接包','Open handoff'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
+ const kind=feed||archive?'native':'jsonl';
+ const source=VeyraConsole.adapter(kind,{history:!!feed&&historyEnabled});
+ $('importCheck').hidden=!source.allows('handoff');$('open').hidden=!source.allows('file');
+ const name=kind==='native'?'Native':'JSONL';
+ document.querySelector('.crumb span').textContent=name;
+ document.title='Veyra · '+name;
+ text('sideFoot',name+' · '+t('只读','Read only'));
+
+ renderExports();document.documentElement.lang=en?'en':'zh-CN';text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('importCheck',t('接收交接包','Open handoff'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
  $('open').disabled=busy;$('clear').hidden=busy||!filename;$('panel').hidden=busy||!stats?.counts.requests;
  text('status',busy?t('正在读取…','Reading…'):failed?t('无法读取文件','Could not read file'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
  $('live').hidden=!native||!!feed||busy;text('live',t('返回实时','Back to live'));
- $('showHistory').hidden=!feed||!historyEnabled;text('showHistory',t('历史分支','Branch history'));
+ $('showHistory').hidden=!source.allows('branches');text('showHistory',t('历史分支','Branch history'));
  $('archive').hidden=!archive;if(archive)drawArchive();
- $('stream').hidden=!feed;
+ $('stream').hidden=!source.allows('events')||!feed;
  if(feed){
   text('local',connected?t('实时 · 只读','Live · Read only'):t('连接中','Connecting'));
   text('title',t('独立桥监控','Bridge activity'));text('help',t('仅保留本次进程最近 500 条结束记录。选择日志可切换至离线查看。','Shows up to 500 finished requests in this process. Choose a log to switch to offline mode.'));
   text('status',connected?'':t('正在连接，历史数据可能已过期。','Connecting. Previous data may be stale.'));
   text('activeTitle',t('实时请求','In flight')+' · '+active.length);drawActive();
  }
- if($('panel').hidden)return;
- drawHealth();drawTasks();drawChains();
+ if($('panel').hidden){navigation(false);return}
+ drawHealth();drawTasks();drawChains();navigation(true);
  const c=stats.counts;$('stats').replaceChildren();
  for(const [k,v] of [[t('完成 / 总数','Completed / total'),`${c.completed} / ${c.requests}`],['Full / Delta',`${c.full} / ${c.delta}`],[t('回退','Fallback'),c.fallback],[t('平均首正文','Mean first text'),ms(stats.times.textMs.mean)]]){const n=el('div',k);n.append(el('b',v));$('stats').append(n)}
  const key=$('filter').value||'all';$('filter').ariaLabel=t('筛选请求','Filter requests');$('filter').replaceChildren();
@@ -46,17 +76,19 @@ function render(){
  $('list').replaceChildren();
  for(const r of list.slice(page*20,page*20+20)){
   const btn=el('button','');btn.className='record';btn.onclick=()=>details(r);
-  for(const v of [date(r.start),r.model||'—',[r.transport,r.mode].filter(Boolean).join(' · ')||'—',r.fallback?stage(r)+' · '+t('回退','Fallback'):stage(r),ms(r.totalMs)])btn.append(el('span',v));$('list').append(btn);
+  for(const v of [date(r.start),r.model||'—',[r.transport,r.mode].filter(Boolean).join(' · ')||'—',r.fallback?stage(r)+' · '+t('回退','Fallback'):stage(r),ms(r.totalMs)])btn.append(el('span',v));
+  if(r.fallback)btn.children[3].append(el('small',r.fallback==='missing'?t('上游状态丢失','Upstream state missing'):r.fallback));
+  $('list').append(btn);
  }
  if(!list.length)text('list',t('没有符合条件的记录','No matching records'));
  text('page',`${page+1} / ${Math.max(1,Math.ceil(list.length/20))}`);$('prev').disabled=!page;$('next').disabled=(page+1)*20>=list.length;
 }
-function reset(){if($('checkpoint').open)$('checkpoint').close();if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
+function reset(){current='drop';if($('checkpoint').open)$('checkpoint').close();if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
 async function read(file){
  if(!file||busy)return;disconnect();reset();busy=true;render();
  try{
   const log=VeyraLog.summary(),health=VeyraHealth.create(),ring=[];let n=0,tail='',skip=false;
-  function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','fullReason','diffIndex','toolBytesDelta','instance','parentId','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}if(r.usage){const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;const input=count(r.usage.input),cached=count(r.usage.cached);safe.usage={input,output:count(r.usage.output),cached:input!==null&&cached!==null&&cached<=input?cached:null}}
+  function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','fullReason','diffKind','diffIndex','toolBytesDelta','instance','parentId','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}if(r.usage){const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;const input=count(r.usage.input),cached=count(r.usage.cached);safe.usage={input,output:count(r.usage.output),cached:input!==null&&cached!==null&&cached<=input?cached:null}}
    const task=r.task;
    if(task&&[safe.instance,task.group,task.turn,...(task.parent==null?[]:[task.parent])].every(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/.test(x))&&Number.isSafeInteger(task.attempt)&&task.attempt>0)safe.task={group:task.group,turn:task.turn,attempt:task.attempt,parent:task.parent,orphan:task.orphan===true};
    if(safe.task){
@@ -76,7 +108,8 @@ async function read(file){
   add(skip?'!':tail);stats=log.result();filename=file.name;rows=Array.from({length:ring.length},(_,i)=>ring[(n-1-i)%1000]);
  }catch{reset();failed=true}finally{busy=false;render()}
 }
-$('lang').onclick=()=>{en=!en;render()};$('open').onclick=()=>$('file').click();$('file').onchange=e=>read(e.target.files[0]);$('clear').onclick=()=>{reset();render()};$('close').onclick=e=>{e.preventDefault();$('details').close()};$('filter').onchange=()=>{page=0;render()};$('next').onclick=()=>{page++;render()};$('prev').onclick=()=>{page--;render()};
+VeyraConsole.onLanguage(value=>{en=value;$('scheme').closest('label').outerHTML=VeyraConsole.themeControl();render()});
+$('open').onclick=()=>$('file').click();$('file').onchange=e=>read(e.target.files[0]);$('clear').onclick=()=>{reset();render()};$('close').onclick=e=>{e.preventDefault();$('details').close()};$('filter').onchange=()=>{page=0;render()};$('next').onclick=()=>{page++;render()};$('prev').onclick=()=>{page--;render()};
 window.ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};window.ondragleave=()=>$('drop').classList.remove('drag');window.ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');handleDrop(e.dataTransfer.files[0])};render();
 
 function drawActive(){

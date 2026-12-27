@@ -2,7 +2,10 @@
 const http=require('node:http'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),crypto=require('node:crypto');
 if(Object.keys(os.networkInterfaces()).some(k=>k!=='lo')||!os.networkInterfaces().lo)throw Error('Requires PrivateNetwork=yes (run via run.sh)');
 const dir=path.join(__dirname,'results');fs.mkdirSync(dir,{recursive:true});const write=(f,b)=>fs.writeFileSync(path.join(dir,f),b);
-const files=Object.fromEntries(['index.html','app.js','style.css','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'].map(n=>[n,fs.readFileSync(path.join(__dirname,'../public',n),n.endsWith('.png')?null:'utf8')]));
+const files={};
+for(const [dir,names] of Object.entries({public:['index.html','app.js'],console:['shell.js','style.css','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png']})){
+ for(const name of names)files[name]=fs.readFileSync(path.join(__dirname,'..',dir,name),name.endsWith('.png')?null:'utf8');
+}
 const hashes=Object.fromEntries(Object.entries(files).map(([k,v])=>[k,crypto.createHash('sha256').update(v).digest('hex')]));
 files['index.html']=files['index.html'].replace('<head>','<head><script src="./qa.js"></script>');files['qa.js']=fs.readFileSync(path.join(__dirname,'qa.js'),'utf8');
 const server=http.createServer((req,res)=>{let n=req.url.split('?')[0].replace(/^\/veyra\//,'')||'index.html';if(req.method!=='GET'||!Object.hasOwn(files,n)){res.writeHead(404).end();return}res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css',png:'image/png',webmanifest:'application/manifest+json'}[n.split('.').pop()])+';charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"});res.end(files[n])});
