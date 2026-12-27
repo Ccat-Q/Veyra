@@ -40,3 +40,19 @@ test('only reuse hashes computed on the current replay, never the old call ids',
  assert.equal(d.diffIndex,2);assert.equal(d.toolBytesDelta,-1);
  assert.equal(take('scope',[...input,msg,user]),s);
 });
+test('stable metadata interleaving identifies the specific changed search without leaking its URL',t=>{
+ const reason={type:'reasoning',id:'r1',summary:[]};
+ const search={type:'web_search_call',id:'s1',action:{type:'open_page',url:'https://example.org/a'}};
+ const s=fixture(t,[user],[search,reason]),d={};
+ const changed={...search,action:{...search.action,url:'https://example.org/b'}};
+ assert.equal(take('scope',[user,reason,changed,user],d),undefined);
+ assert.deepEqual(d,{fullReason:'output_changed',diffKind:'web_search_call',diffIndex:2});
+ assert.equal(take('scope',[user,reason,search,user],d),s);
+ assert.deepEqual(d,{});
+});
+test('tool mismatches locate the changed call rather than the end of the chain',t=>{
+ const call={type:'function_call',id:'f',call_id:'c',name:'read',arguments:'{}'};
+ fixture(t,[user],[call,msg]);const d={};
+ assert.equal(take('scope',[user,{...call,arguments:'{"x":2}'},msg,user],d),undefined);
+ assert.deepEqual(d,{fullReason:'tool_call_changed',diffKind:'function_call',diffIndex:1});
+});

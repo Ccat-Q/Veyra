@@ -37,7 +37,8 @@ function telemetry(row){
   ...(row.task?{task:row.task,repeated:row.repeated===true}:{}),
   ...(row.health?{health:row.health}:{}),
   ...(row.fullReason?{fullReason:row.fullReason}:{}),
-  ...(row.diffIndex!=null?{diffIndex:row.diffIndex}:{}),
+  ...(row.diffKind?{diffKind:row.diffKind}:{}),
+   ...(row.diffIndex!=null?{diffIndex:row.diffIndex}:{}),
   ...(row.toolBytesDelta!=null?{toolBytesDelta:row.toolBytesDelta}:{}),
   bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,totalMs:end-start};
 }
