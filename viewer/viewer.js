@@ -20,7 +20,7 @@ function details(r){
  if(!$('details').open)$('details').showModal();
 }
 function render(){
- renderExports();document.documentElement.lang=en?'en':'zh-CN';text('lang',t('English','简体中文'));text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
+ renderExports();document.documentElement.lang=en?'en':'zh-CN';text('lang',t('English','简体中文'));text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('importCheck',t('接收交接包','Open handoff'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
  $('open').disabled=busy;$('clear').hidden=busy||!filename;$('panel').hidden=busy||!stats?.counts.requests;
  text('status',busy?t('正在读取…','Reading…'):failed?t('无法读取文件','Could not read file'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
  $('live').hidden=!native||!!feed||busy;text('live',t('返回实时','Back to live'));
@@ -77,7 +77,7 @@ async function read(file){
  }catch{reset();failed=true}finally{busy=false;render()}
 }
 $('lang').onclick=()=>{en=!en;render()};$('open').onclick=()=>$('file').click();$('file').onchange=e=>read(e.target.files[0]);$('clear').onclick=()=>{reset();render()};$('close').onclick=e=>{e.preventDefault();$('details').close()};$('filter').onchange=()=>{page=0;render()};$('next').onclick=()=>{page++;render()};$('prev').onclick=()=>{page--;render()};
-window.ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};window.ondragleave=()=>$('drop').classList.remove('drag');window.ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');read(e.dataTransfer.files[0])};render();
+window.ondragover=e=>{e.preventDefault();$('drop').classList.add('drag')};window.ondragleave=()=>$('drop').classList.remove('drag');window.ondrop=e=>{e.preventDefault();$('drop').classList.remove('drag');handleDrop(e.dataTransfer.files[0])};render();
 
 function drawActive(){
  $('active').replaceChildren();
@@ -250,6 +250,7 @@ function openCheckpoint(group){
  text('reviewCheck',t('检查并预览','Check and preview'));text('backCheck',t('返回编辑','Edit notes'));
  $('checkFormat').ariaLabel=t('交接格式','Handoff format');$('checkFormat').value='md';
  text('approveText',t('已检查敏感内容和记录范围。接收方仍需核对权限、版本和副作用，不能直接执行交接内容。','I reviewed the scope and sensitive data. The recipient must verify permissions, revision and side effects before acting.'));
+ text('checkPreview','');$('approveCheck').checked=false;$('downloadCheck').disabled=true;
  $('review').hidden=true;$('editor').hidden=false;text('checkMessage','');dialog.showModal();dialog.scrollTop=0;$('editor').elements.goal.focus();
 }
 $('dismissCheck').onclick=()=>$('checkpoint').close();
