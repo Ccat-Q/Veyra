@@ -2,7 +2,8 @@
 const provider=process.env.VEYRA_PROVIDER||'ovone';
 const http=require('node:http'),{createHash}=require('node:crypto'),{Readable}=require('node:stream');
 const defaultModels=new Set(['gpt-6.1-sol','gpt-6.2-sol','gpt-6.3-astra']);
-const pool=new Map(),cool=new Map();let active=0;
+function chains(){return {idle:new Map(),busy:new Set(),lost:new Map()}}
+const fixtures=chains();
 function canon(x){if(Array.isArray(x))return '['+x.map(canon).join(',')+']';if(x&&typeof x==='object')return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canon(x[k])).join(',')+'}';return JSON.stringify(x)}
 const hash=x=>createHash('sha256').update(canon(x)).digest('hex');
 // Magpie can re-encode encrypted reasoning in the replayed output. Match its server-generated id and all other fields; use the original upstream state.
@@ -11,13 +12,42 @@ function itemHash(v){
  // pi-ai omits empty probability metadata in assistant message replay.
  if(v?.type==='message'&&v.role==='assistant'&&v.id&&Array.isArray(v.content)){
   return hash({...v,content:v.content.map(part=>{
-   if(part?.type==='output_text'&&Array.isArray(part.logprobs)&&part.logprobs.length===0){const {logprobs,...rest}=part;return rest}
+   if(part?.type==='output_text'){
+     const normalized={...part};
+     for(const k of ['logprobs','annotations'])if(Array.isArray(part[k])&&!part[k].length)delete normalized[k];
+     return normalized
+    }
    return part
   })})
  }
  return hash(v)
 }
-function drop(s){if(s.timer)clearTimeout(s.timer);if(s.index&&pool.get(s.index)===s)pool.delete(s.index);try{s.ws.close()}catch{}}
+function drop(s,reason){
+ clearTimeout(s.timer);
+ const pool=s.pool;
+ if(pool?.idle.get(s.index)===s){
+  pool.idle.delete(s.index);
+  if(reason){
+   pool.lost.set(s.index,{reason,until:Date.now()+180000});
+   if(pool.lost.size>128)pool.lost.delete(pool.lost.keys().next().value)
+  }
+ }
+ s.ws.onclose=s.ws.onerror=()=>{};s.ws.onmessage=null;
+ try{s.ws.close()}catch{}
+}
+function unavailable(pool,scope,items,from=0){
+ const now=Date.now();
+ for(const [key,entry] of pool.lost)if(entry.until<=now)pool.lost.delete(key);
+ if(!pool.busy.size&&!pool.lost.size)return;
+ for(let k=items.length-2;k>=from;k--){
+  const id=items[k]?.id;if(typeof id!=='string'||!id)continue;
+  const index=hash([scope,id]);
+  if(pool.busy.has(index))return 'chain_busy';
+  const lost=pool.lost.get(index);
+  if(lost)return lost.reason;
+ }
+}
+function toolSize(v){return v?.type==='function_call_output'&&typeof v.output==='string'?Buffer.byteLength(v.output):null}
 // Only canonicalise lossless JSON. Duplicate keys and rounded numbers require byte equality.
 function argHash(raw){
  if(typeof raw!=='string'||raw.length>262144)return hash(['raw',raw]);
@@ -70,9 +100,9 @@ function replaySig(v,c){
   return toolSig({...v,arguments:JSON.stringify(args)})
  }catch{return}
 }
-function save(s,scope,items,id,outputs,tools=[]){
+function save(s,scope,items,id,outputs,tools=[],memo=[],pool=fixtures){
  if(!items?.length||!id||s.ws.readyState!==1)return drop(s);
- s.index=hash([scope,items.at(-1).id]);s.scope=scope;s.tokens=items.map(itemHash);s.id=id;
+ s.index=hash([scope,items.at(-1).id]);s.scope=scope;s.pool=pool;s.tokens=items.map((v,k)=>memo[k]??itemHash(v));s.sizes=items.map(toolSize);s.id=id;
  s.start=items.length-outputs.length;s.calls=[];
  // Operit groups reasoning before hosted web searches. Permit only a stable
  // interleaving of these metadata items within the last output, never messages.
@@ -80,24 +110,35 @@ function save(s,scope,items,id,outputs,tools=[]){
  for(let k=s.start;k<items.length;k++){
   let v=items[k];if(v.type==='function_call')s.calls.push({k,id:v.id,call:v.call_id,sig:toolSig(v),fields:typedFields(v,tools)})
  }
- if(pool.has(s.index))drop(pool.get(s.index));while(pool.size>=32)drop(pool.values().next().value);
- pool.set(s.index,s);s.timer=setTimeout(()=>drop(s),180000);s.ws.onmessage=null;s.ws.onclose=s.ws.onerror=()=>drop(s)
+ pool.lost.delete(s.index);
+ if(pool.idle.has(s.index))drop(pool.idle.get(s.index));
+ while(pool.idle.size>=32)drop(pool.idle.values().next().value,'chain_evicted');
+ pool.idle.set(s.index,s);s.timer=setTimeout(()=>drop(s,'chain_expired'),180000);
+ s.ws.onopen=s.ws.onmessage=null;s.ws.onclose=()=>drop(s,'chain_closed');s.ws.onerror=()=>drop(s,'chain_error')
 }
-function take(scope,items){
+function take(scope,items,diagnostic={},memo=[],pool=fixtures){
  if(!Array.isArray(items))return;
- const pending=[...pool.values()].filter(s=>s.scope===scope&&s.ws.readyState===1&&items.length>s.tokens.length);
- if(!pending.length)return;
- const memo=[],matches=[];
+ delete diagnostic.diffIndex;delete diagnostic.toolBytesDelta;
+ const pending=[...pool.idle.values()].filter(s=>s.scope===scope&&s.ws.readyState===1&&items.length>s.tokens.length);
+ if(!pending.length){
+  diagnostic.fullReason=unavailable(pool,scope,items)??([...pool.idle.values()].some(s=>s.scope===scope&&s.ws.readyState===1)?'no_new_input':'no_live_chain');return
+ }
+ let best=-1,priorSize;
+ function miss(position,reason){if(position>best){best=position;diagnostic.fullReason=reason}}
+ const matches=[];
  for(const s of pending){
   const n=s.tokens.length,tail=items.slice(n);
-  const ids=new Map(),original=new Set(),names=new Set();let anchor=false,valid=true;
+  const ids=new Map(),original=new Set(),names=new Map();let anchor=false,valid=true;
   // Require an exact, server-issued item id from the last output or an earlier
   // assistant/tool in the identical prefix. Never match an unanchored re-key.
   for(let k=0;k<n;k++){
-   const v=items[k];if(!v){valid=false;break}
+   const v=items[k];if(!v){miss(k,'invalid_item');valid=false;break}
    if(k>=s.start&&s.calls.some(c=>c.k===k))continue;
    if((memo[k]??=itemHash(v))!==s.tokens[k]){
-     if(k<s.start||!s.meta[k-s.start]){valid=false;break}
+     if(k<s.start||!s.meta[k-s.start]){
+      if(k>best)priorSize=s.sizes[k];
+      miss(k,k>=s.start?'output_changed':v.type==='function_call_output'?'tool_history_changed':'history_changed');valid=false;break
+     }
      let end=k;while(end<n&&s.meta[end-s.start])end++;
      const seq={reasoning:[],web_search_call:[]};
      for(let h=k;h<end;h++)seq[s.meta[h-s.start]].push(s.tokens[h]);
@@ -106,7 +147,7 @@ function take(scope,items){
        if(!item?.id||!Object.hasOwn(seq,item.type)||seq[item.type].shift()!==(memo[h]??=itemHash(item))){valid=false;break}
        if(item.type==='reasoning')anchor=true;
      }
-     if(!valid)break;k=end-1;continue
+     if(!valid){miss(k,'output_changed');break}k=end-1;continue
     }
    if(v.id&&['reasoning','message','function_call'].includes(v.type)&&v.role!=='user')anchor=true;
   }
@@ -117,13 +158,19 @@ function take(scope,items){
    if(!c.sig||!c.call||!c.id||!v?.call_id||typeof v.call_id!=='string'||v.id!==undefined&&v.id!==c.id||replaySig(v,c)!==c.sig||ids.has(v.call_id)||original.has(c.call)){valid=false;break}
    if(v.id===c.id||v.call_id===c.call)anchor=true;
    if(v.call_id!==c.call)remapped=true;
-   ids.set(v.call_id,c.call);original.add(c.call);names.add(c.sig);
+   ids.set(v.call_id,c.call);original.add(c.call);
+    const group=names.get(c.sig)??{count:0,identified:true};
+    group.count++;group.identified&&=v.id===c.id;names.set(c.sig,group);
   }
-  if(!valid)continue;
+  if(!valid){miss(n,'tool_call_changed');continue}
   if(remapped){
-   if(!anchor||names.size!==ids.size)continue;
-   if([...ids].some(([a,b])=>a!==b&&original.has(a)))continue;
-   if(items.slice(0,s.start).some(v=>v?.call_id&&(ids.has(v.call_id)||original.has(v.call_id))))continue;
+   // Equal signatures are unambiguous only with distinct, exact server item IDs.
+    const itemIds=new Set(s.calls.map(c=>c.id));
+    if(!anchor||itemIds.size!==s.calls.length||[...names.values()].some(g=>g.count>1&&!g.identified)){
+     miss(n,'ambiguous_calls');continue
+    }
+   if([...ids].some(([a,b])=>a!==b&&original.has(a))){miss(n,'call_id_collision');continue}
+   if(items.slice(0,s.start).some(v=>v?.call_id&&(ids.has(v.call_id)||original.has(v.call_id)))){miss(n,'call_id_collision');continue}
   }
   const seen=new Set(),mapped=[];
   for(const v of tail){
@@ -133,11 +180,22 @@ function take(scope,items){
    }else if(v?.type==='function_call'){valid=false;break}
    else mapped.push(v)
   }
-  if(!valid||seen.size!==ids.size)continue;
+  if(!valid||seen.size!==ids.size){miss(n,'tool_results_mismatch');continue}
   matches.push({s,mapped,remapped});
  }
- if(matches.length!==1)return;
- const {s,mapped,remapped}=matches[0];pool.delete(s.index);clearTimeout(s.timer);s.nextInput=mapped;s.mapped=remapped;return s
+ if(matches.length>1){diagnostic.fullReason='ambiguous_chain';return}
+ if(!matches.length){
+  const reason=unavailable(pool,scope,items,Math.max(0,best));
+  if(reason)diagnostic.fullReason=reason;
+  else if(['tool_history_changed','history_changed','output_changed'].includes(diagnostic.fullReason)){
+   diagnostic.diffIndex=best;
+   const size=toolSize(items[best]);
+   if(size!=null&&priorSize!=null)diagnostic.toolBytesDelta=size-priorSize
+  }
+  return
+ }
+ delete diagnostic.fullReason;
+ const {s,mapped,remapped}=matches[0];pool.idle.delete(s.index);clearTimeout(s.timer);s.nextInput=mapped;s.mapped=remapped;return s
 }
 // Some upstreams put the whole arguments string in added/done and omit delta.
 // Send the standard empty start and emit the arguments once, before done.
@@ -284,7 +342,7 @@ function createBridge(config={}){
  const profile=config.profile;
  const apiBase=profile?.baseUrl||'https://ovone.ai/v1';
  const models=profile?new Set(profile.models):defaultModels;
- const cooldown=config.standalone?new Map():cool;
+ const cooldown=new Map(),pool=chains();let active=0;
  const state=controlState(config.now,config.onFinish),settings={modes:MODES,now:Date.now,used:new Map(),...config};
  const fetchUp=config.fetch||fetch,WS=config.WebSocket||WebSocket;
  async function serve(req,res){
@@ -344,12 +402,13 @@ function createBridge(config={}){
    const useWS=pref.route==='ws'||(models.has(m)&&pref.route==='auto');
    if(pref.test&&pref.route==='ws'&&(!eligible||active>=32))return error(503,'test_ws_unavailable');
    if(!eligible||!useWS||active>=32||(!pref.test&&cooldown.get(m)>Date.now())){
+    row.fullReason=!eligible?'ineligible':!useWS?'forced_http':active>=32?'capacity':'cooldown';
     if(settings.standalone&&eligible&&useWS)row.fallback=active>=32?'capacity':'cooldown';
     return await httpFallback(pref.route==='sse'?'sse':'pass');
    }
    const {stream,input,stream_options,...opts}=body;
    const scope=hash([row.instance,apiBase,profile?.id,auth,{...opts,tool_choice:undefined},req.headers['openai-project'],req.headers['openai-organization'],req.headers.session_id,pref.test]);
-   let s=take(scope,input);const delta=!!s;
+   const memo=[];let s=take(scope,input,row,memo,pool);const delta=!!s;
     const previous=delta?s.requestId:null;
    const data=delta?{...opts,input:s.nextInput,previous_response_id:s.id}:{...opts,input};
    const payload=JSON.stringify({...data,type:'response.create'});
@@ -357,14 +416,16 @@ function createBridge(config={}){
    if(settings.ctl||settings.standalone)res.setHeader('X-Veyra-Bridge-Transport','ws');
    if(!s)s={ws:new WS(apiBase.replace(/^https:/,'wss:')+'/responses',{headers:{Authorization:auth,'OpenAI-Beta':'responses_websockets=2026-02-06',...Object.fromEntries(['session_id','openai-project','openai-organization'].filter(k=>req.headers[k]).map(k=>[k,req.headers[k]]))}})};
    s.nextInput=null;const normalize=toolEvents();const ws=s.ws;let settled=false,sent=false,visible=false;
-   active++;let timer=setTimeout(()=>fallback('open_timeout'),8000);
-   function end(){settled=true;clearTimeout(timer);active--;ac.signal.removeEventListener('abort',cancel)}
+   if(delta)pool.busy.add(s.index);
+    active++;let timer=setTimeout(()=>fallback('open_timeout'),8000);
+   function end(){if(delta)pool.busy.delete(s.index);settled=true;clearTimeout(timer);active--;ac.signal.removeEventListener('abort',cancel)}
    function cancel(){if(!settled){end();drop(s)}}ac.signal.addEventListener('abort',cancel);
    function fallback(why){
     if(settled)return;end();drop(s);
     if(visible||sent&&why!=='missing'||pref.test){if(!settings.standalone&&models.has(m))console.log('interrupted',m,why);return error(502,why)}
     if(!sent)cooldown.set(m,Date.now()+30000);
-    row.fallback=why;httpFallback(why).catch(()=>error(502,'fallback_failed'));
+    delete row.diffIndex;delete row.toolBytesDelta;
+    row.fullReason=why==='missing'?'previous_response_missing':'ws_fallback';row.fallback=why;httpFallback(why).catch(()=>error(502,'fallback_failed'));
    }
    function send(){if(settled)return;clearTimeout(timer);timer=setTimeout(()=>fallback('timeout'),900000);
     try{ws.send(payload);sent=true;row.sentVia='ws';row.stage='sent';row.bytesOut=Buffer.byteLength(payload)}catch{fallback('write')}}
@@ -382,7 +443,7 @@ function createBridge(config={}){
      if(k==='response.completed'&&previous)row.parentId=previous;
      finish(k==='response.completed'?'completed':'failed',200,k);
      if(!settings.standalone&&(models.has(m)||pref.test))console.log('ws',row.model,delta?'delta':'full',row.bytesIn,row.bytesOut,k,settings.now()-row.start,r?.usage?.input_tokens_details?.cached_tokens||0,s.mapped?'remap':'exact',...(settings.ctl?['ws',id]:[]));
-     if(k==='response.completed'&&Array.isArray(r?.output)&&r.output.at(-1)?.id){try{s.requestId=id;save(s,scope,input.concat(r.output),r.id,r.output,opts.tools)}catch{drop(s)}}else drop(s);
+     if(k==='response.completed'&&Array.isArray(r?.output)&&r.output.at(-1)?.id){try{s.requestId=id;save(s,scope,input.concat(r.output),r.id,r.output,opts.tools,memo,pool)}catch{drop(s)}}else drop(s);
      res.end();
     }
    };
@@ -400,7 +461,7 @@ function createBridge(config={}){
   const mask=process.umask(0o117);
   try{ctl.listen(settings.ctl,()=>{fs.chmodSync(settings.ctl,0o660);start()})}finally{process.umask(mask)}
  }
- function close(){state.drain();ctl?.close();server.close(()=>{for(const s of pool.values())drop(s)})}
+ function close(){state.drain();ctl?.close();server.close(()=>{for(const s of pool.idle.values())drop(s)})}
  return {server,ctl,listen,close,snapshot:state.snapshot};
 }
 if(require.main!==module)module.exports={take,save,drop,toolEvents,argHash,createBridge};else{

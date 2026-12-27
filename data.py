@@ -191,6 +191,16 @@ class Store:
                 for k in ('end','status','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs'):b[k]=number(x.get(k))
                 for k,values in [('mode',['full','delta']),('transport',['chat','ws','sse'])]:
                     if x.get(k) in values:b[k]=x[k]
+                if x.get('mode')=='full' and x.get('fullReason') in (
+                    'no_new_input','no_live_chain','invalid_item','output_changed','tool_history_changed',
+                    'history_changed','tool_call_changed','ambiguous_calls','call_id_collision','tool_results_mismatch',
+                    'ambiguous_chain','previous_response_missing','ws_fallback','chain_closed','chain_expired',
+                    'chain_evicted','chain_busy','capacity','cooldown','ineligible','forced_http','chain_error','chain_unusable'):
+                    b['fullReason']=x['fullReason']
+                    if b['fullReason'] in ('history_changed','output_changed','tool_history_changed'):
+                        for field,low in [('diffIndex',0),('toolBytesDelta',-33554432)]:
+                            value=x.get(field)
+                            if type(value) is int and low<=value<=33554432:b[field]=value
                 for k in ['stage','reason']:
                     v=x.get(k);b[k]=v if isinstance(v,str) and re.fullmatch('[A-Za-z0-9_. -]{1,60}',v) else ''
                 self.db.execute('INSERT OR IGNORE INTO bridge VALUES(?,?,?,?,?)',(bid,t,m,rid(x.get('responseId')),dump(b)))
@@ -207,7 +217,7 @@ class Store:
             v=json.loads(r['payload'])
             if r['matched']:
                 b=json.loads(r['matched']);v['test']|=b['test'];v['id']=b['id']
-                for k in ['instance','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason']:
+                for k in ['instance','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason','fullReason','diffIndex','toolBytesDelta']:
                     if b.get(k) is not None:v[k]=b[k]
                 if b.get('stage') and v['stage']=='completed':v['stage']=b['stage']
             yield v,r
@@ -240,6 +250,20 @@ class Store:
         stats=dict(total=len(rows),success=sum(map(ok,rows)),p50=p(rows,.5),p90=p(rows,.9),series=series)
         for k in ('full','delta'):stats[k]=sum(v.get('mode')==k and v.get('transport')=='ws' for v in rows)
         for k in ('bytesIn','bytesOut'):stats[k]=sum(v.get(k) or 0 for v in rows)
+        costs=collections.defaultdict(lambda:[0,0,0,0])
+        for v in rows:
+            if not ok(v) or v.get('stage')!='completed':continue
+            i,h=v.get('input'),v.get('cache')
+            if i is None or h is None or not i+h:continue
+            key=tuple(v.get(k) or '' for k in ('caller','model','transport','mode','fullReason'))
+            bucket=costs[key];bucket[0]+=1;bucket[1]+=i;bucket[2]+=h;bucket[3]+=int(not h)
+        uncached=sum(b[1] for b in costs.values());cached=sum(b[2] for b in costs.values())
+        stats['cacheUsage']=dict(input=uncached,cache=cached,hitRate=cached/(uncached+cached) if cached+uncached else None,
+            requests=sum(b[0] for b in costs.values()),zeroHits=sum(b[3] for b in costs.values()))
+        stats['cacheGroups']=[dict(caller=c,model=m,transport=t,mode=mode,fullReason=r,requests=n,
+            input=i,cache=h,zeroHits=z,hitRate=h/(i+h))
+            for (c,m,t,mode,r),(n,i,h,z) in sorted(costs.items(),key=lambda pair:-pair[1][1])[:100]]
+        stats['cacheGroupCount']=len(costs)
         return dict(rows=items[:500],stats=stats)
 
 class Handler(socketserver.StreamRequestHandler):
