@@ -198,6 +198,12 @@ function controlState(now = Date.now,onFinish) {
    const id=x.response?.id||x.response_id;
    if(typeof id==='string'&&/^[\w.-]{1,180}$/.test(id))row.responseId=id;
    const k=String(x.type||''),item=x.item?.type;
+    if(terminal.has(k)&&x.response?.usage){
+     const u=x.response.usage;
+     const count=n=>Number.isSafeInteger(n)&&n>=0?n:null;
+     const input=count(u.input_tokens),cached=count(u.input_tokens_details?.cached_tokens);
+     row.usage={input,output:count(u.output_tokens),cached:input!==null&&cached!==null&&cached<=input?cached:null};
+    }
    if(k==='response.output_text.delta'&&x.delta){row.stage='text';row.textMs??=ms}
    else if(item==='reasoning'||k.startsWith('response.reasoning')){row.stage='reasoning';row.reasoningMs??=ms}
    else if(item?.endsWith?.('_call')||/^response\.(?:function_call|custom_tool|web_search|file_search|computer_call|code_interpreter|mcp_call)/.test(k)){
@@ -233,7 +239,7 @@ function controlState(now = Date.now,onFinish) {
  return {register,handle,snapshot,get draining(){return draining},drain(){draining=true}};
 }
 
-// Parse only timing metadata. Forward the wire bytes untouched; skip oversized lines.
+// Parse only timing and numeric usage metadata. Forward the wire bytes untouched; skip oversized lines.
 function observeSSE(record,markTerminal){
  const decoder=new StringDecoder('utf8');let buf='',skip=false;
  function line(v){
@@ -312,7 +318,7 @@ function createBridge(config={}){
       !body.previous_response_id&&!body.conversation&&Array.isArray(body.input);
    async function httpFallback(reason){
     if(res.headersSent||res.destroyed||ac.signal.aborted)return;
-    Object.assign(row,{stage:'connecting',transport:'sse',mode:'full',remap:false,reason});
+    Object.assign(row,{stage:'connecting',transport:'sse',mode:'full',remap:false,reason,usage:null});
     const headers={authorization:auth};
     for(const k of ['content-type','accept','openai-beta','user-agent','openai-organization','openai-project','session_id','x-client-request-id','idempotency-key'])if(req.headers[k])headers[k]=req.headers[k];
     const data=['GET','HEAD'].includes(req.method)?undefined:raw;
@@ -342,8 +348,9 @@ function createBridge(config={}){
     return await httpFallback(pref.route==='sse'?'sse':'pass');
    }
    const {stream,input,stream_options,...opts}=body;
-   const scope=hash([apiBase,profile?.id,auth,{...opts,tool_choice:undefined},req.headers['openai-project'],req.headers['openai-organization'],req.headers.session_id,pref.test]);
+   const scope=hash([row.instance,apiBase,profile?.id,auth,{...opts,tool_choice:undefined},req.headers['openai-project'],req.headers['openai-organization'],req.headers.session_id,pref.test]);
    let s=take(scope,input);const delta=!!s;
+    const previous=delta?s.requestId:null;
    const data=delta?{...opts,input:s.nextInput,previous_response_id:s.id}:{...opts,input};
    const payload=JSON.stringify({...data,type:'response.create'});
    Object.assign(row,{stage:'connecting',transport:'ws',mode:delta?'delta':'full',remap:!!s?.mapped});
@@ -372,9 +379,10 @@ function createBridge(config={}){
     if(res.writableLength>8388608)return fallback('slow');
     if(terminal.has(k)){
      end();const r=x.response;
+     if(k==='response.completed'&&previous)row.parentId=previous;
      finish(k==='response.completed'?'completed':'failed',200,k);
      if(!settings.standalone&&(models.has(m)||pref.test))console.log('ws',row.model,delta?'delta':'full',row.bytesIn,row.bytesOut,k,settings.now()-row.start,r?.usage?.input_tokens_details?.cached_tokens||0,s.mapped?'remap':'exact',...(settings.ctl?['ws',id]:[]));
-     if(k==='response.completed'&&Array.isArray(r?.output)&&r.output.at(-1)?.id){try{save(s,scope,input.concat(r.output),r.id,r.output,opts.tools)}catch{drop(s)}}else drop(s);
+     if(k==='response.completed'&&Array.isArray(r?.output)&&r.output.at(-1)?.id){try{s.requestId=id;save(s,scope,input.concat(r.output),r.id,r.output,opts.tools)}catch{drop(s)}}else drop(s);
      res.end();
     }
    };

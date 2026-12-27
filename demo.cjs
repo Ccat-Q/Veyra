@@ -13,7 +13,7 @@ async function demo(){
  const events=id=>[
   {type:'response.created',response:{id}},
   {type:'response.output_text.delta',delta:'demo reply'},
-  {type:'response.completed',response:{id,output:[answer]}}
+  {type:'response.completed',response:{id,output:[answer],usage:{input_tokens:id==='resp_1'?400:432,output_tokens:8,input_tokens_details:{cached_tokens:id==='resp_1'?0:320}}}}
  ];
  class FixtureSocket{
   constructor(){this.readyState=0;setImmediate(()=>{this.readyState=1;this.onopen()})}

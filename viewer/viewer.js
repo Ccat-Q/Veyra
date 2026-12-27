@@ -13,7 +13,7 @@ let selected=null;
 function details(r){
  selected=r.id;
  text('subtitle',t('请求详情','Request details'));$('close').ariaLabel=t('关闭','Close');$('fields').replaceChildren();
- for(const [k,v] of [['ID',r.id],[t('开始时间','Started'),date(r.start)],[t('模型','Model'),r.model],[t('状态','Status'),stage(r)],['HTTP',r.status],[t('传输','Transport'),r.transport],[t('模式','Mode'),r.mode],[t('回退原因','Fallback'),r.fallback],[t('结束原因','Reason'),r.reason==='response.completed'?t('请求已完成','Request completed'):r.reason],[t('工具 ID 重映射','Tool ID remap'),r.remap?t('是','Yes'):t('否','No')],[t('首事件','First event'),ms(r.firstEventMs)],[t('推理','Reasoning'),ms(r.reasoningMs)],[t('首正文','First text'),ms(r.textMs)],[t('首工具','First tool'),ms(r.toolMs)],[t('总耗时','Total'),ms(r.totalMs)],[t('接收字节','Bytes in'),r.bytesIn],[t('末次发送字节','Last send bytes'),r.bytesOut]])$('fields').append(el('dt',k),el('dd',v??'—'));
+ for(const [k,v] of [['ID',r.id],[t('开始时间','Started'),date(r.start)],[t('模型','Model'),r.model],[t('状态','Status'),stage(r)],[t('输入 Token','Input tokens'),r.usage?.input],[t('输出 Token','Output tokens'),r.usage?.output],[t('缓存读取','Cached tokens'),r.usage?.cached],['HTTP',r.status],[t('传输','Transport'),r.transport],[t('模式','Mode'),r.mode],[t('回退原因','Fallback'),r.fallback],[t('结束原因','Reason'),r.reason==='response.completed'?t('请求已完成','Request completed'):r.reason],[t('工具 ID 重映射','Tool ID remap'),r.remap?t('是','Yes'):t('否','No')],[t('首事件','First event'),ms(r.firstEventMs)],[t('推理','Reasoning'),ms(r.reasoningMs)],[t('首正文','First text'),ms(r.textMs)],[t('首工具','First tool'),ms(r.toolMs)],[t('总耗时','Total'),ms(r.totalMs)],[t('接收字节','Bytes in'),r.bytesIn],[t('末次发送字节','Last send bytes'),r.bytesOut]])$('fields').append(el('dt',k),el('dd',v??'—'));
  if(!$('details').open)$('details').showModal();
 }
 function render(){
@@ -29,6 +29,7 @@ function render(){
   text('activeTitle',t('实时请求','In flight')+' · '+active.length);drawActive();
  }
  if($('panel').hidden)return;
+ drawChains();
  const c=stats.counts;$('stats').replaceChildren();
  for(const [k,v] of [[t('完成 / 总数','Completed / total'),`${c.completed} / ${c.requests}`],['Full / Delta',`${c.full} / ${c.delta}`],[t('回退','Fallback'),c.fallback],[t('平均首正文','Mean first text'),ms(stats.times.textMs.mean)]]){const n=el('div',k);n.append(el('b',v));$('stats').append(n)}
  const key=$('filter').value||'all';$('filter').ariaLabel=t('筛选请求','Filter requests');$('filter').replaceChildren();
@@ -45,12 +46,13 @@ function render(){
  if(!list.length)text('list',t('没有符合条件的记录','No matching records'));
  text('page',`${page+1} / ${Math.max(1,Math.ceil(list.length/20))}`);$('prev').disabled=!page;$('next').disabled=(page+1)*20>=list.length;
 }
-function reset(){if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren()}
+function reset(){if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren()}
 async function read(file){
  if(!file||busy)return;disconnect();reset();busy=true;render();
  try{
   const log=VeyraLog.summary(),ring=[];let n=0,tail='',skip=false;
-  function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}ring[n++%1000]=safe}
+  function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','instance','parentId','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}if(r.usage){const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;const input=count(r.usage.input),cached=count(r.usage.cached);safe.usage={input,output:count(r.usage.output),cached:input!==null&&cached!==null&&cached<=input?cached:null}}
+   ring[n++%1000]=safe}
   for await(const chunk of file.stream().pipeThrough(new TextDecoderStream())){
    const parts=chunk.split('\n');
    for(let i=0;i<parts.length;i++){
@@ -90,3 +92,22 @@ function connect(){
 }
 $('live').onclick=connect;
 if(native){connect();setInterval(()=>{if(connected&&active.length)for(const [i,btn] of Array.from($('active').children).entries())btn.lastChild.textContent=ms(Math.max(0,Date.now()-active[i].start))},1000)}
+
+function drawChains(){
+ const {chains,unlinked}=VeyraChains.build(rows);
+ text('chainTitle',t('增量片段','Delta chains')+' · '+chains.length);
+ text('chainHelp',t(`仅按当前列表中的父请求标识连接，不代表完整任务。未关联 ${unlinked} 条。输入变化相对上一请求，缓存率只统计用量完整的轮次。`,`Linked by parent IDs in recent records, not whole tasks. ${unlinked} unlinked. Change is relative to the previous input. Cache share uses paired samples only.`));
+ const host=$('timelines');host.replaceChildren();
+ for(const chain of chains){
+  const box=el('section',''),head=chain.rows[0];
+  const rate=chain.cacheRate==null?'—':(chain.cacheRate*100).toFixed(1)+'%';
+  box.append(el('h3',`${head.model} · ${date(head.start)}${chain.partial?t(' · 起点缺失',' · Partial'):''}`),el('p',`${chain.rows.length} ${t('轮','requests')} · ${t('缓存读取率','Cache share')} ${rate} (${chain.coverage}/${chain.rows.length})`));
+  chain.rows.forEach((r,i)=>{
+   const prev=chain.rows[i-1]?.usage?.input,now=r.usage?.input;
+   const diff=prev==null||now==null?'':` (${now>=prev?'+':''}${now-prev})`;
+   const btn=el('button','');btn.className='record';btn.onclick=()=>details(r);
+   for(const v of [`${i+1} · ${r.mode}`,t('输入 ','In ')+(now??'—')+diff,t('输出 ','Out ')+(r.usage?.output??'—'),t('缓存 ','Cached ')+(r.usage?.cached??'—'),ms(r.totalMs)])btn.append(el('span',v));
+   box.append(btn);
+  });host.append(box);
+ }
+}

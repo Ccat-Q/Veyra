@@ -42,8 +42,8 @@ test('independent Responses bridge: full, delta, isolation, fallback, no replay 
  assert.equal(await run(),200);assert.equal(rows[0].mode,'full');assert.equal(sent[0][0],'wss://api.example.com/custom/v2/responses');
  for(const key of ['firstEventMs','reasoningMs','textMs','totalMs'])assert.equal(typeof rows[0][key],'number');
  const follow=[...input,output,{role:'user',content:'again'}];
- await run(follow,'PRIVATE_B');assert.equal(rows[1].mode,'full');assert(!sent[1][1].previous_response_id);
- await run(follow);assert.equal(rows[2].mode,'delta');assert.equal(sent[2][1].previous_response_id,'resp_1');assert.equal(sent[2][1].input.length,1);
+ await run(follow,'PRIVATE_B');assert.equal(rows[1].mode,'full');assert.equal(rows[1].parentId,null);assert.equal(rows[1].usage,null);assert(!sent[1][1].previous_response_id);
+ await run(follow);assert.equal(rows[2].mode,'delta');assert.equal(rows[2].parentId,rows[0].id);assert.equal(sent[2][1].previous_response_id,'resp_1');assert.equal(sent[2][1].input.length,1);
  behavior='disconnect';assert.equal(await run(input,'PRIVATE_C'),502);assert.equal(calls.length,0);assert.equal(rows[3].fallback,null);
  behavior='handshake';assert.equal(await run(input,'PRIVATE_D'),200);assert.equal(rows[4].transport,'sse');assert.equal(rows[4].fallback,'error');
  assert.equal(await run(input,'PRIVATE_A','beta'),200);assert.equal(rows[5].reason,'sse');assert.equal(rows[5].fallback,null);

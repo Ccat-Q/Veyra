@@ -17,6 +17,12 @@ node demo.cjs --jsonl | node inspect.cjs
 
 要接入实际客户端，请先替换示例地址与模型，参阅[独立桥快速启动](docs/standalone.md)。[开发路线图](docs/roadmap.md)列出了正式发布门槛。尚未认证第二个真实上游。
 
+## v0.3.0 开发预览：增量片段
+
+运行 `node demo.cjs --jsonl > demo.jsonl`，在下方实时控制台或离线查看器打开文件，展开「增量片段」。前两轮组成一个片段，第三轮因上游找不到旧状态而改发全量，不再归入该片段。点击每轮可检查输入、输出、缓存读取与阶段耗时。
+
+这是**传输续接证据**，不是完整 Agent 任务，也不是费用估算。旧版记录仍可查看。详见[数据口径](docs/standalone.md#6-增量片段与用量)。
+
 ## v0.2.0 开发预览：独立实时控制台
 
 使用 Node 24 在项目根目录运行 `node standalone.cjs examples/veyra.json`，再打开 [本机控制台](http://127.0.0.1:19085/)。不需要 Magpie 或数据库。示例上游不提供推理，首次启动列表为空。运行 `node demo.cjs --jsonl > demo.jsonl`，选择生成的文件即可体验筛选和详情，再点「返回实时」切回当前进程。

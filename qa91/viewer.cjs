@@ -35,13 +35,15 @@ async function main(){
    await new Promise(resolve=>setTimeout(resolve,40));
   }throw Error('Live view not ready')}
   await ready();
+  await js(`$('chains').open=true`);
+  assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
   for(const width of [390,1440]){
    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
    assert(await js(`document.documentElement.scrollWidth<=innerWidth&&connected`));
    await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
   }
   await js(`read(new File([${JSON.stringify(demo)}],'offline.jsonl'))`);
-  assert(await js(`!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3`));
+  assert(await js(`!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   console.log('Native viewer OK: SSE, active and recent rows, file import, reconnect');
  }finally{panel.close()}
