@@ -1,0 +1,50 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const {createBridge}=require('./bridge.cjs');
+const transports=['auto','sse','ws'];
+function requireConfig(ok,field){if(!ok)throw Error('Invalid or missing '+field)}
+function readModes(file,models){
+ const modes=JSON.parse(fs.readFileSync(file,'utf8'));
+ requireConfig(modes&&typeof modes==='object'&&!Array.isArray(modes)&&Object.entries(modes).every(([m,v])=>models.includes(m)&&transports.includes(v)),'modesFile');
+ return modes;
+}
+function load(file,env=process.env){
+ const raw=JSON.parse(fs.readFileSync(file,'utf8'));
+ requireConfig(raw&&typeof raw==='object'&&Object.keys(raw).every(k=>['baseUrl','models','port','transport','modesFile'].includes(k)),'configuration fields');
+ const {baseUrl,models,port=19082,transport='auto',modesFile}=raw;
+ const u=typeof baseUrl==='string'&&URL.parse(baseUrl);
+ requireConfig(u&&u.protocol==='https:'&&!u.username&&!u.password&&!/[?#\\\s]/.test(baseUrl)&&!/(?:\/responses|\/chat\/completions)\/?$/i.test(u.pathname),'HTTPS API baseUrl');
+ requireConfig(Array.isArray(models)&&models.length>0&&models.every(m=>typeof m==='string'&&/^[\w./:-]{1,140}$/.test(m)),'models');
+ requireConfig(transports.includes(transport),'transport');
+ requireConfig(Number.isInteger(port)&&port>=1&&port<=65535,'port');
+ const host=env.VEYRA_LISTEN||'127.0.0.1';
+ requireConfig(['127.0.0.1','0.0.0.0'].includes(host),'VEYRA_LISTEN');
+ const config={host,port,profile:{id:'standalone',baseUrl:u.href.replace(/\/$/,''),models,transport}};
+ if(modesFile!==undefined){
+  requireConfig(typeof modesFile==='string'&&modesFile,'modesFile');
+  const modes=readModes(path.resolve(path.dirname(file),modesFile),models);
+  config.modeFor=model=>Object.hasOwn(modes,model)?modes[model]:transport;
+ }
+ return config;
+}
+function telemetry(row){
+ const {id,start,end,stage,status,reason,transport,mode,bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,remap}=row;
+ return {schema:'veyra.request.v1',id,start,model:row.acceptedModel||null,stage,status,reason,
+  transport:row.sentVia||null,mode:row.sentVia?mode:null,fallback:row.fallback||null,remap,
+  bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,totalMs:end-start};
+}
+module.exports={load,telemetry};
+if(require.main===module){
+ const file=process.argv[2];
+ if(!file){console.error('Usage: node standalone.cjs <config.json> [--check]');process.exit(2)}
+ let config;
+ try{config=load(file)}catch(err){console.error(err.message.startsWith('Invalid or missing ')?err.message:'Cannot read configuration or modes JSON');process.exit(2)}
+ if(process.argv[3]==='--check'){console.error('Veyra configuration OK');process.exit(0)}
+ const app=createBridge({...config,standalone:true,onFinish:row=>process.stdout.write(JSON.stringify(telemetry(row))+'\n')});
+ app.server.once('listening',()=>console.error(`Veyra ready at http://${config.host}:${config.port}/v1`));
+ app.listen(config.port);
+ let closing=false;
+ function stop(){if(!closing){closing=true;app.close()}}
+ process.on('SIGTERM',stop);process.on('SIGINT',stop);
+}

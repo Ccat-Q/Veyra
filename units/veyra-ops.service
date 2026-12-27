@@ -1,0 +1,24 @@
+[Unit]
+Description=Veyra fixed route and drain operations
+After=magpie.service veyra-bridge.service
+[Service]
+EnvironmentFile=/etc/veyra/veyra.env
+RuntimeDirectory=veyra-ops
+RuntimeDirectoryMode=0755
+StateDirectory=veyra-ops
+StateDirectoryMode=0755
+ExecStart=/usr/bin/python3 -I -B /opt/veyra-console/ops.py
+ProtectSystem=strict
+ReadWritePaths=/var/lib/magpie
+ReadOnlyPaths=/root
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+Restart=on-failure
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,59 @@
+# 独立桥快速启动 · v0.1.0 开发预览
+
+只需 Node.js 24。入口是 `standalone.cjs`，不是已有 Magpie 的 `bridge.cjs` 启动命令。独立模式不读取面板数据库、Magpie 模型配置、受管测试凭据或主备控制套接字，不提供 Web 管理页面。
+
+## 1. 无凭据试跑
+
+```sh
+node --test standalone-test.cjs
+node standalone.cjs examples/veyra.json --check
+```
+
+第一条在随机回环端口启动真实桥，出站 WS 和 fetch 使用测试替身；第二条仅校验文件。示例地址 `api.example.com` 不提供推理服务。测试成功不能证明特定上游兼容。
+
+## 2. 配置和启动
+
+把示例复制到仓库外的受信任目录，编辑后运行：
+
+```sh
+node standalone.cjs /etc/veyra/standalone.json --check
+node standalone.cjs /etc/veyra/standalone.json >> requests.jsonl
+```
+
+```json
+{
+  "baseUrl": "https://api.example.com/v1",
+  "models": ["example-model"],
+  "transport": "auto",
+  "port": 19082,
+  "modesFile": "modes.json"
+}
+```
+
+- `baseUrl` 与 `models` 必填。根地址含版本路径，不含 `/responses`、查询参数或密钥。HTTP 和 WS 分别使用同一主机和路径下的 HTTPS、WSS `/responses`。只允许管理员修改目的地址，因为客户端的 Bearer 凭据会传给该地址。
+- `port` 默认 19082，如与已有桥冲突请另选空闲端口。默认监听 `127.0.0.1`。不要公开监听：桥仅检查 Bearer 格式，不验证调用者权限。
+- `transport` 默认为 `auto`。`ws` 与 `auto` 对符合条件的请求优先使用 WS，不承诺强制成功；`sse` 使用 HTTPS，非流式响应仍为普通 HTTP。`modesFile` 可省略，若设置，相对主配置目录解析，内容例如 `{"example-model":"sse"}`。按模型覆盖传输偏好，不切换模型。启动时读取，修改后需要重新启动。
+- 不支持 Chat Completions、模型枚举或任意代理路径。客户端应直接设置模型，并使用 Responses 接口。不要将上游指回桥本身。
+
+在另一个终端用 `curl -fsS http://127.0.0.1:19082/ready` 检查进程，预期 `ok`。它不检查上游。将测试客户端的 API 根地址改为 `http://127.0.0.1:19082/v1`，由客户端提供目标供应商的授权。仅当确认费用后才发送真实请求。
+
+## 3. 读懂一条记录
+
+标准错误输出启动信息，标准输出每行一个 `veyra.request.v1` 结束事件。用 `id` 对应响应头 `X-Veyra-Bridge-Id`。`transport` 为 `ws`、`sse`、`http` 或尚未发送时的 `null`。`mode` 表示最后发送的是完整输入 `full` 还是经过验证的历史后缀 `delta`，不代表缓存命中或实际账单。`fallback` 标明连接失败、冷却、容量等回退原因；`reason` 记录终态。`bytesOut` 是最后一次发送的正文大小，不含协议开销或其他尝试。
+
+`firstEventMs`、`reasoningMs`、`textMs`、`toolMs` 与 `totalMs` 均相对于桥接收请求的时间。未观察到对应事件时为 `null`。日志不保存正文、API Key 或工具内容；仍包含模型、时间、用量级别信息，应限制访问并轮转。
+
+用同一凭据和模型发送流式数组输入，第二轮保留第一轮返回的输出项及其 ID，再追加消息。只有兼容历史与可复用连接匹配时才可能出现 `delta`。连接失败可安全回退；已发送且执行结果不明时不会盲目重试。手动提供 `previous_response_id`、后台任务等走 HTTP 路径。
+
+## 4. Docker 与回滚
+
+Compose 默认只映射宿主回环端口。首次试跑可用示例做健康检查；真实使用时将 `./examples` 挂载源换为受保护的配置目录，目录内主文件命名为 `veyra.json`，容器非 root 用户需可读。容器内监听所有接口，不要把不受信任的容器接入同一个网络。模板的健康检查和端口映射均使用 19082，更改容器内端口时同步调整两处。
+
+```sh
+docker compose config --quiet
+docker compose up --build --wait bridge
+curl -fsS http://127.0.0.1:19082/ready
+docker compose logs -f bridge
+```
+
+升级前保存上一份配置并给镜像打唯一的版本标签。先在不同端口验证新实例，再切换测试客户端，等待旧请求结束。失败时恢复原客户端地址和对应镜像、配置。独立桥不提供主备自动排空；进程间不共享增量链，切换后可能重新发送完整输入。不要对执行结果未知的工具请求自动重放。

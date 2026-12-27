@@ -1,0 +1,27 @@
+[Unit]
+Description=Veyra Responses WS transport 19083
+After=network-online.target
+Before=magpie.service
+[Service]
+EnvironmentFile=/etc/veyra/veyra.env
+ExecStart=/usr/bin/node /opt/veyra-console/bridge.cjs
+DynamicUser=yes
+Group=veyra-panel
+RuntimeDirectory=veyra-bridge-19083
+RuntimeDirectoryMode=0750
+LoadCredential=test-hmac:/etc/veyra/credentials/test-hmac
+Environment=VEYRA_WS_PORT=19083
+Environment=BRIDGE_CTL=/run/veyra-bridge-19083/ctl.sock
+Environment=BRIDGE_TEST_KEY_FILE=%d/test-hmac
+Restart=always
+RestartSec=1
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
+MemoryMax=512M
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,27 @@
+[Unit]
+Description=Veyra console API and web
+After=veyra-data.service veyra-ops.service
+Wants=veyra-data.service veyra-ops.service
+[Service]
+EnvironmentFile=/etc/veyra/veyra.env
+ExecStart=/usr/bin/node /opt/veyra-console/server.cjs
+User=veyra-panel
+Group=veyra-panel
+StateDirectory=veyra-panel
+StateDirectoryMode=0700
+LoadCredential=probe:/etc/veyra/credentials/probe
+LoadCredential=test-hmac:/etc/veyra/credentials/test-hmac
+UMask=0077
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+Restart=on-failure
+MemoryMax=256M
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

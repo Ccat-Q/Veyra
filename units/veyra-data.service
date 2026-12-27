@@ -1,0 +1,28 @@
+[Unit]
+Description=Veyra console metrics and read-only archive view
+After=magpie.service
+[Service]
+EnvironmentFile=/etc/veyra/veyra.env
+User=magpie
+Group=veyra-panel
+Environment=VEYRA_INPUT=/run/veyra-input
+RuntimeDirectory=veyra-data
+RuntimeDirectoryMode=0750
+StateDirectory=veyra-data
+StateDirectoryMode=0700
+BindReadOnlyPaths=/var/lib/magpie/usage.jsonl:/run/veyra-input/usage.jsonl
+BindReadOnlyPaths=/var/lib/magpie/request-archive:/run/veyra-input/request-archive
+ProtectHome=tmpfs
+ProtectSystem=strict
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+ExecStart=/usr/bin/python3 -I -B /opt/veyra-console/data.py
+Restart=on-failure
+MemoryMax=320M
+UMask=0007
+LimitCORE=0
+[Install]
+WantedBy=multi-user.target

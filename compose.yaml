@@ -1,0 +1,14 @@
+services:
+  bridge:
+    image: veyra:local
+    build: .
+    environment:
+      VEYRA_LISTEN: 0.0.0.0
+    volumes:
+      - ./examples:/config:ro
+    ports:
+      - "127.0.0.1:19082:19082"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

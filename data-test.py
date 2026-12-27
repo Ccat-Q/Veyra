@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Isolated stdlib tests. Never opens the production database or journal."""
+import datetime as dt, json, os, socket, tempfile, threading, unittest, uuid
+from pathlib import Path
+import data
+
+MODEL='gpt-6.1-sol'
+class Cases(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);self.path=Path(tmp.name)
+        self.s=data.Store(self.path,self.path/'db');self.addCleanup(self.s.db.close)
+        self.log=self.path/'usage.jsonl';self.log.touch();self.t=data.now()-4000
+    def line(self,n=1,**kw):
+        row={'t':dt.datetime.fromtimestamp((self.t+n)/1000,dt.timezone.utc).isoformat(),'route_id':n,'ms':2000,'model':MODEL,'provider':data.PROVIDER,'status':200,'ep':'/v1/responses','ttft_ms':n,'callerKeyName':'client','archive':f'2026-12-26/012345-{n:016x}','response_id':f'resp_{n}'}
+        return json.dumps({**row,**kw})+'\n'
+    def bridge(self,n=1,**kw):
+        return dict({'id':str(uuid.uuid4()),'instance':str(uuid.uuid4()),'status':200,'stage':'completed','model':MODEL,'responseId':f'resp_{n}','test':False,'start':self.t,'end':self.t+1500,'transport':'ws','mode':'delta','bytesIn':1200000,'bytesOut':800,'remap':True},**kw)
+    def sync(self,*a):self.s.rpc({'op':'sync','rows':list(a)})
+    def state(self):return self.s.rpc({'op':'state','minutes':15})
+    def fixture(self,header,sz=100):
+        arc=json.loads(self.line())['archive'];path=self.path/'request-archive'/(arc+'.json');path.parent.mkdir(parents=True)
+        request=dict(input=[{'role':'system','content':'secret-system'},{'role':'user','content':'hello\nCookie: auth=LEAK\ntext\nhttps://localhost/?k=LEAK\n密码: LEAK\n123456789012\na@b.com\n10.1.1.1\nBearer LEAK\n'},{'type':'reasoning','content':'invisible'},{'role':'assistant','content':'W'*sz}]);events=[{'type':'response.reasoning.delta','delta':'LEAK'},{'type':'response.output_text.delta','delta':'Hello world\nApi_'},{'type':'response.output_text.delta','delta':'Key: LEAK'}];doc=dict(id=arc,call=dict(route=1,masked={'n':1}),request=dict(headers={'Authorization':'LEAK'},body=json.dumps(request)),response=dict(body='\n'.join('data: '+json.dumps(z) for z in events)),upstream=[dict(response={'X-Veyra-Bridge-Id':[header]})]);path.write_text(json.dumps(doc,indent=2));return path
+    def test_ingest(self):
+        self.log.write_text(self.line()+self.line()+self.line(2,handed_on=True)+self.line(3,kind='web_search')+'{bad}\n'+self.line(4)[:-1]);self.s.ingest();self.assertEqual(self.state()['stats']['total'],1)
+        with self.log.open('a') as f:f.write('\n')
+        self.s.ingest();self.assertEqual(self.state()['stats']['total'],2)
+        self.log.write_text(self.line(5));self.s.ingest();self.assertEqual(self.state()['stats']['total'],3)
+        self.log.rename(self.path/'prev');self.log.write_text(self.line(5)+self.line(6));self.s.ingest();self.assertEqual(self.state()['stats']['total'],4)
+    def test_exact(self):
+        b=self.bridge();self.sync(b,b);self.log.write_text(self.line());self.s.ingest();r=self.state();self.assertEqual(r['stats']['total'],1);self.assertEqual(r['rows'][0]['id'],b['id']);self.assertEqual(r['rows'][0]['caller'],'client');self.assertEqual(r['stats']['bytesOut'],800);self.assertNotIn('resp_1',str(r))
+        self.sync(self.bridge());self.assertFalse(any(v.get('caller') and v.get('mode') for v in self.state()['rows']))
+    def test_header(self):
+        b=self.bridge(responseId='');self.log.write_text(self.line());self.s.ingest();self.sync(b);self.assertEqual(self.state()['stats']['total'],2);self.fixture(b['id'],80000);self.s.ingest();self.assertEqual(self.state()['stats']['total'],1)
+    def test_body(self):
+        b=self.bridge();arc=self.fixture(b['id']);self.log.write_text(self.line());self.s.ingest();self.sync(b);body=self.s.rpc(dict(op='body',id=b['id']));self.assertIn('hello',body['request']);self.assertIn('Hello world',body['response'])
+        for bad in ['secret-system','LEAK','123456789','a@b.com','10.1.1.1','invisible']:self.assertNotIn(bad,str(body))
+        self.assertNotIn('LEAK',str(self.state()));self.assertNotIn('Hello world',str(list(self.s.db.iterdump())))
+        arc.rename(self.path/'real');arc.symlink_to(self.path/'real')
+        with self.assertRaises(data.Bad):self.s.rpc(dict(op='body',id=b['id']))
+    def test_restrict(self):
+        self.log.write_text(self.line(1,archive='../../unsafe')+self.line(2,callerKeyName='veyra-panel-probe')+self.line(3,t='2001-01-01T12:01:01Z')+self.line(4,provider='other')+self.line(5,status=502)+self.line(6,model='unknown'));self.s.ingest();self.sync(self.bridge(7,test=True));q=self.state();self.assertEqual(q['stats']['total'],2);self.assertEqual(q['stats']['success'],1);self.assertEqual(q['stats']['p50'],1);self.assertFalse(next(v for v in q['rows'] if v.get('ttftMs')==1)['archive'])
+        with self.assertRaises(data.Bad):self.s.rpc(dict(op='body',id='../bad'))
+        with self.assertRaises(data.Bad):self.s.rpc(dict(op='state',minutes=43201))
+        self.s.db.execute('UPDATE usage SET t=0');self.s.db.execute('UPDATE bridge SET t=0');self.s.clean=0;self.s.ingest();self.assertEqual(len(self.state()['rows']),0)
+    def test_permissions(self):
+        x=self.bridge(transport='sse',mode='full');self.sync(x);self.assertEqual(self.state()['stats']['full'],0)
+        arc=self.fixture(x['id']);a=json.loads(arc.read_text());del a['call']['masked'];arc.write_text(json.dumps(a));self.log.write_text(self.line());self.s.ingest()
+        with self.assertRaises(data.Bad) as err:self.s.rpc({'op':'body','id':x['id']})
+        self.assertEqual(err.exception.code,403)
+        with data.Server(str(self.path/'rpc'),data.Handler,os.geteuid()+1) as srv:
+            a,b=socket.socketpair()
+            with a,b:self.assertFalse(srv.verify_request(a,None))
+    def test_socket(self):
+        sock=str(self.path/'rpc');s=data.Server(sock,data.Handler,os.geteuid());s.store=self.s;th=threading.Thread(target=s.handle_request);th.start()
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(sock);c.sendall(b'{"op":"state","minutes":60}\n');self.assertTrue(json.loads(c.recv(4096))['ok'])
+        th.join(3);s.server_close()
+if __name__=='__main__':unittest.main()

@@ -1,0 +1,36 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: node --test *-test.cjs
+      - run: python3 -I -B ops-test.py
+      - run: python3 -B data-test.py
+      - name: Build standalone bridge
+        run: docker build --tag veyra:local .
+      - name: Start with examples/veyra.json and verify readiness
+        run: |
+          docker compose up --no-build --pull never --wait --wait-timeout 60 bridge
+          test "$(curl --fail --silent --show-error --max-time 5 http://127.0.0.1:19082/ready)" = ok
+      - name: Show bridge logs on failure
+        if: failure()
+        run: docker compose logs bridge
+      - name: Remove CI containers
+        if: always()
+        run: docker compose down --timeout 5

@@ -1,0 +1,6 @@
+{
+  "baseUrl": "https://api.example.com/v1",
+  "models": ["example-model"],
+  "port": 19082,
+  "transport": "auto"
+}
