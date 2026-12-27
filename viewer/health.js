@@ -10,7 +10,7 @@ const VeyraHealth = (() => {
       const task = row?.task;
       if (!label(row?.instance) || !label(task?.group) || !label(task.turn) ||
           !['completed', 'cancelled', 'failed'].includes(row.stage)) return null;
-      const key = JSON.stringify([row.instance, task.group]);
+      const key = JSON.stringify([task.store||row.instance, task.group]);
       let state = groups.get(key);
       if (state) groups.delete(key);
       else {

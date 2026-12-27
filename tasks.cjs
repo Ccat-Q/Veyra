@@ -5,7 +5,7 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const fields=['task','branch','turn','logical','parent','activity','budget'];
 const valid=v=>typeof v==='string'&&uuid.test(v);
 // Only a trusted local client can allocate a ticket. No request-supplied task metadata.
-function registry(now=Date.now){
+function registry(now=Date.now,store=null){
  const keyMaterial=randomBytes(32);
  const tickets=new Map(),groups=new Map();
  function prune(){
@@ -26,10 +26,15 @@ function registry(now=Date.now){
   const v=tickets.get(ticket);tickets.delete(ticket);
   if(!v||v.expires<=now())return null;
   prune();
-  const key=JSON.stringify([scope,v.task,v.branch]);let g=groups.get(key);
+  const key=store?store.sign([scope,v.task,v.branch]):JSON.stringify([scope,v.task,v.branch]);
+  if(store){
+   const alias=value=>store.sign([key,value]);
+   v.turn=alias(v.turn);v.logical=alias(v.logical);if(v.parent)v.parent=alias(v.parent);
+  }
+  let g=groups.get(key);
   if(!g){
    if(groups.size>=256)return null;
-   g={group:randomUUID(),turns:new Map(),budget:v.budget};groups.set(key,g);
+   g=store?.recover(key)||{group:randomUUID(),turns:new Map(),budget:v.budget};groups.set(key,g);
   }
   if(v.budget!==undefined&&v.budget!==g.budget)return null;
   const old=g.turns.get(v.turn);
@@ -57,7 +62,11 @@ function registry(now=Date.now){
     }
    }
   }
-  return {group:g.group,...(g.budget?{budget:g.budget}:{}),repeated,turn:entry.id,attempt:++entry.attempts,parent:entry.parentAlias,orphan:!!v.parent&&!entry.parentAlias};
+  entry.attempts++;
+  if(store){
+   try{store.reserve(key,g,v.turn,entry)}catch(e){groups.delete(key);throw e}
+  }
+  return {group:g.group,...(store?{store:store.namespace}:{}),...(g.budget?{budget:g.budget}:{}),repeated,turn:entry.id,attempt:entry.attempts,parent:entry.parentAlias,orphan:!!v.parent&&!entry.parentAlias};
  }
  return {issue,claim};
 }

@@ -32,7 +32,10 @@ async function main(){
  const engine=require('../viewer/health.js').create();
  for(const r of recent){r.task.budget=1000;r.health=engine.add(r)}
  const taskLog=recent.map(r=>JSON.stringify(r)).join('\n');
- const panel=require('../native.cjs').native(()=>({active:[{...recent[0],stage:'sent',start:Date.now()-4000,totalMs:null}],recent}));
+ const temp=fs.mkdtempSync(path.join(os.tmpdir(),'veyra-history-'));
+ const store=require('../session-store.cjs').open(temp);
+ for(let i=0;i<101;i++)store.append({...recent[0],id:crypto.randomUUID(),instance:crypto.randomUUID(),task:{...recent[0].task,store:store.namespace,turn:crypto.randomUUID()}});
+ const panel=require('../native.cjs').native(()=>({active:[{...recent[0],stage:'sent',start:Date.now()-4000,totalMs:null}],recent}),store.history);
  panel.server.listen(0,'127.0.0.1');await require('node:events').once(panel.server,'listening');
  try{
   await call('Page.navigate',{url:`http://127.0.0.1:${panel.server.address().port}/`});
@@ -56,7 +59,23 @@ async function main(){
   await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
   assert(await js(`document.querySelectorAll('#branches button').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
+  const waitFor=async expression=>{for(let n=0;n<80;n++){
+   if(await js(expression))return;await new Promise(resolve=>setTimeout(resolve,25));
+  }throw Error('History: '+expression)};
+  for(const width of [390,1440]){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
+   await js(`$('showHistory').click()`);await waitFor(`$('historyItems').childElementCount===1`);
+   assert(await js(`document.documentElement.scrollWidth<=innerWidth`));
+   await js(`$('historyItems').firstChild.click()`);await waitFor(`rows.length===100`);
+   assert(await js(`$('branches').querySelectorAll('h3').length===1&&document.documentElement.scrollWidth<=innerWidth`));
+   await js(`$('historyNext').click()`);await waitFor(`rows.length===1`);
+   await js(`$('historyPrev').click()`);await waitFor(`rows.length===100`);
+   await js(`$('historyBack').click()`);await waitFor(`$('historyItems').childElementCount===1`);
+   await js(`$('historyGroup').value='${group}';$('historySearch').click()`);await waitFor(`rows.length===100`);
+   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
+  }
+  console.log('SQLite history OK: desktop/mobile group selection, UUID, cursor and return');
   console.log('Native viewer OK: SSE, active and recent rows, file import, reconnect');
- }finally{panel.close()}
+ }finally{panel.close();store.close()}
 }
 main().catch(e=>{console.error(e.message.slice(0,400));process.exitCode=1}).finally(()=>chrome?.kill('SIGTERM'));

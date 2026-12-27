@@ -1,6 +1,8 @@
 'use strict';
 const native=document.documentElement.hasAttribute('data-native');
 let feed=null,connected=false,active=[];
+let historyEnabled=false,archive=null;
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 const $=id=>document.getElementById(id);
 let en=!navigator.language.startsWith('zh'),rows=[],stats,filename='',page=0,busy=false,failed=false;
 const t=(zh,english)=>en?english:zh;
@@ -21,6 +23,8 @@ function render(){
  $('open').disabled=busy;$('clear').hidden=busy||!filename;$('panel').hidden=busy||!stats?.counts.requests;
  text('status',busy?t('正在读取…','Reading…'):failed?t('无法读取文件','Could not read file'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
  $('live').hidden=!native||!!feed||busy;text('live',t('返回实时','Back to live'));
+ $('showHistory').hidden=!feed||!historyEnabled;text('showHistory',t('历史分支','Branch history'));
+ $('archive').hidden=!archive;if(archive)drawArchive();
  $('stream').hidden=!feed;
  if(feed){
   text('local',connected?t('实时 · 只读','Live · Read only'):t('连接中','Connecting'));
@@ -55,6 +59,7 @@ async function read(file){
    const task=r.task;
    if(task&&[safe.instance,task.group,task.turn,...(task.parent==null?[]:[task.parent])].every(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/.test(x))&&Number.isSafeInteger(task.attempt)&&task.attempt>0)safe.task={group:task.group,turn:task.turn,attempt:task.attempt,parent:task.parent,orphan:task.orphan===true};
    if(safe.task){
+    if(uuid(task.store))safe.task.store=task.store;
     safe.repeated=r.repeated===true;
     if(Number.isSafeInteger(task.budget)&&task.budget>0)safe.task.budget=task.budget;
     safe.health=health.add(safe);
@@ -82,13 +87,13 @@ function drawActive(){
  }
  if(!active.length)text('active',t('当前没有进行中的请求','No requests in flight'));
 }
-function disconnect(){feed?.close();feed=null;active=[];connected=false;$('active').replaceChildren()}
+function disconnect(){archive?.controller.abort();archive=null;historyEnabled=false;$('historyItems').replaceChildren();$('historyGroup').value='';feed?.close();feed=null;active=[];connected=false;$('active').replaceChildren()}
 function connect(){
  if(!native||busy)return;disconnect();reset();
  const stream=feed=new EventSource('/events');render();
  stream.onmessage=e=>{
   if(feed!==stream)return;
-  const data=JSON.parse(e.data);active=data.active;rows=data.recent;connected=true;
+  const data=JSON.parse(e.data);active=data.active;rows=data.recent;connected=true;historyEnabled=data.history===true;
   if($('details').open&&selected){
    const current=active.find(r=>r.id===selected)||rows.find(r=>r.id===selected);
    if(current)details(current);else $('details').close();
@@ -126,10 +131,10 @@ function reasonLabel(code){
 }
 function drawTasks(){
  const groups=new Map(),host=$('branches');host.replaceChildren();
- for(const r of rows){if(!r.task)continue;const key=r.instance+':'+r.task.group;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
+ for(const r of rows){if(!r.task)continue;const key=(r.task.store||r.instance)+':'+r.task.group;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
  $('tasks').hidden=!groups.size;if(!groups.size)return;
  text('taskTitle',t('任务分支','Task branches')+' · '+groups.size);
- text('taskHelp',feed?t('按本地登记的分支和开始时间显示，仅含当前窗口。','Locally registered branches by start time in this window.'):t('分支来自导入文件，未验证来源。','Branch labels come from the file and are not authenticated.'));
+ text('taskHelp',feed||archive?t('按本地登记的分支和开始时间显示，仅含当前窗口。','Locally registered branches by start time in this window.'):t('分支来自导入文件，未验证来源。','Branch labels come from the file and are not authenticated.'));
  for(const group of groups.values()){
   group.sort((a,b)=>a.start-b.start);
   const turns=new Map();for(const {task} of group)if(!turns.has(task.turn))turns.set(task.turn,turns.size+1);
@@ -166,3 +171,49 @@ function drawHealth(){
  text('healthTitle',t('分支提示','Branch alerts')+' · '+host.childElementCount);
  text('healthHelp',t('只读提示，点击查看对应请求。未触发规则不等于任务正常。','Read only. Select an alert for details. No alerts does not imply progress.'));
 }
+
+function drawArchive(){
+ const {group,cursors,items,next,loading,error}=archive;
+ text('local',t('历史 · 只读','History · Read only'));
+ text('title',t('历史分支','Branch history'));
+ text('help',group?t('统计和筛选仅针对本批请求。','Stats and filters cover this batch only.'):t('选择分支，或输入完整的分支 UUID。','Select a branch or enter its full UUID.'));
+ text('historyLabel',t('分支 UUID','Branch UUID'));text('historySearch',t('查询','Search'));
+ text('historyBack',t('返回分支列表','Back to branches'));$('historyBack').hidden=!group;
+ text('historyPrev',t('较新一批','Newer'));text('historyNext',t('较早一批','Older'));
+ $('historyPages').hidden=loading||(next==null&&cursors.length===1);
+ $('historyPrev').disabled=cursors.length===1;$('historyNext').disabled=next==null;
+ const host=$('historyItems');host.replaceChildren();
+ for(const item of items){
+  const btn=el('button','');btn.dataset.group=item.group;
+  btn.append(el('span',item.group),el('span',date(item.last)),el('span',item.requests+t(' 次请求',' requests')));
+  btn.onclick=()=>openGroup(item.group);host.append(btn);
+ }
+ text('status',loading?t('正在读取历史…','Loading history…'):error?t('读取失败，请重试或返回实时。','Could not load history. Retry or return to live.'):group?group+' · '+rows.length+t(' 条请求',' requests'):items.length?'':t('暂无已保存的分支','No saved branches'));
+}
+async function loadArchive(group='',cursors=[0],list=[0]){
+ if(!native||!historyEnabled||busy||group&&!uuid(group))return;
+ archive?.controller.abort();feed?.close();feed=null;connected=false;active=[];$('active').replaceChildren();reset();
+ const view=archive={group,cursors,list,items:[],loading:true,controller:new AbortController()};
+ $('historyGroup').value=group;render();
+ try{
+  const query=group?'group='+group:'limit=50';
+  const response=await fetch(`/history?${query}&before=${cursors.at(-1)}`,{signal:view.controller.signal,cache:'no-store'});
+  if(!response.ok)throw Error();
+  const data=await response.json();if(view!==archive)return;
+  if(group){
+   const log=VeyraLog.summary();for(const r of data.rows)log.add(JSON.stringify(r));
+   stats=log.result();rows=data.rows;
+  }else view.items=data.items.filter(item=>uuid(item.group));
+  view.next=Number.isSafeInteger(data.next)&&data.next>0?data.next:null;
+ }catch{view.error=true}finally{if(archive===view){view.loading=false;render()}}
+}
+function openGroup(group){loadArchive(group,[0],archive.group?archive.list:archive.cursors)}
+$('showHistory').onclick=()=>loadArchive();
+$('historyForm').onsubmit=e=>{
+ e.preventDefault();const group=$('historyGroup').value.trim().toLowerCase();
+ if(!uuid(group)){text('status',t('请输入完整的分支 UUID。','Enter a complete branch UUID.'));$('historyGroup').focus();return}
+ openGroup(group);
+};
+$('historyBack').onclick=()=>loadArchive('',archive.list);
+$('historyPrev').onclick=()=>loadArchive(archive.group,archive.cursors.slice(0,-1),archive.list);
+$('historyNext').onclick=()=>loadArchive(archive.group,[...archive.cursors,archive.next],archive.list);

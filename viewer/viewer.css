@@ -8,3 +8,11 @@
 #branches h3{overflow-wrap:anywhere;font-size:14px}#branches .record{grid-template-columns:1fr 1fr 1fr 1fr 1fr}@media(max-width:700px){#branches .record{grid-template-columns:1fr 1fr}}
 
 #health{border-bottom:1px solid var(--line);padding:16px 0}#alerts{max-height:44vh;overflow:auto}#alerts button{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;width:100%;text-align:left;padding:13px 8px;border:0;border-top:1px solid var(--line);border-radius:0}#alerts strong{font-size:14px;color:var(--accent)}#alerts small{width:100%;color:var(--sub);overflow-wrap:anywhere}
+
+#historyForm{float:none;display:flex;align-items:center;gap:10px;margin-bottom:16px}
+#historyGroup{font:inherit;color:inherit;background:var(--bg);padding:7px 10px;border-radius:7px;border:1px solid var(--line);width:340px;min-width:0}
+#historyItems button{width:100%;display:grid;grid-template-columns:2fr 1fr auto;text-align:left;gap:12px;padding:12px 0;border:0;border-bottom:1px solid var(--line);border-radius:0}
+#historyItems span{overflow-wrap:anywhere}#historyItems span+span{color:var(--sub)}
+#historyPages:not([hidden]){display:flex;justify-content:space-between;margin:16px 0}
+#historyBack{margin-bottom:14px}
+@media(max-width:700px){#historyForm{flex-wrap:wrap}#historyLabel{width:100%}#historyGroup{flex:1;min-height:44px}#historyItems button{grid-template-columns:1fr auto;gap:4px}#historyItems span:first-child{grid-column:1/-1}}
