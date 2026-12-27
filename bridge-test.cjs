@@ -83,3 +83,22 @@ test('profile pins WebSocket endpoint for configured model',async t=>{
  const w=h.waitWS(),p=h.run({model:'other'}),socket=await w;
  assert.equal(socket.url,'wss://api.example.com/v2/responses');socket.emit(events.at(-1));assert.equal((await p).code,200);
 });
+test('a busy parent cannot be borrowed and a closed parent is diagnosed',async t=>{
+ const h=await harness(t),other=await harness(t);
+ const output={type:'message',id:'msg_busy',role:'assistant',content:[]};
+ const next={input:[...request.input,output,{role:'user',content:'next'}]};
+ const w=h.waitWS(),first=h.run(),s=await w;
+ s.emit({type:'response.completed',response:{id:'resp_busy',output:[output]}});await first;
+ const ow=other.waitWS(),parallel=other.run(next),isolated=await ow;
+ assert.notEqual(isolated,s);assert.equal(isolated.payload.previous_response_id,undefined);
+ isolated.emit(events[4]);await parallel;
+ const dw=h.waitWS(),delta=h.run(next);assert.equal(await dw,s);
+ const fw=h.waitWS(),fork=h.run(next),second=await fw;
+ assert.notEqual(second,s);second.emit(events[4]);await fork;
+ assert.equal((await h.state()).recent[0].fullReason,'chain_busy');
+ const out={...output,id:'msg_close'};
+ s.emit({type:'response.completed',response:{id:'resp_next',output:[out]}});await delta;s.onclose();
+ const rw=h.waitWS(),retry=h.run({input:[...next.input,out,{role:'user',content:'after close'}]}),fresh=await rw;
+ fresh.emit(events[4]);await retry;
+ assert.equal((await h.state()).recent[0].fullReason,'chain_closed');
+});
