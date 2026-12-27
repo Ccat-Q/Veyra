@@ -115,6 +115,13 @@ async function main(){
   const {data}=await call('Page.captureScreenshot',{format:'png'});
   fs.writeFileSync(process.env.VEYRA_SHOT,Buffer.from(data,'base64'));
  }
+ const sdkPacket=await require('../demo.cjs').demo({embedded:true,checkpoint:true});
+ await js(`handleDrop(new File([${JSON.stringify(JSON.stringify(sdkPacket))}],'sdk.json',{type:'application/json'}))`);
+ assert(await js(`$('receiver').open&&!$('received').hidden&&$('makeBrief').disabled&&$('receiveInfo').textContent.includes('Review transport')`),'SDK handoff requires review');
+ await js(`$('reviewed').click();$('makeBrief').click()`);
+ assert(await js(`$('brief').value.includes('Check the fallback before continuing.')`),'SDK handoff brief');
+ await js(`$('closeReceive').click();new Promise(resolve=>setTimeout(resolve,50))`);
+ console.log('SDK handoff: browser import, review and briefing OK');
  await navigation(1440);await checkpoint('md');
  await receiveRoundtrip(await checkpoint('json'));
  const contents='invalid\n'+demo.repeat(334);

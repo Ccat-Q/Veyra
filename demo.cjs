@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {createBridge}=require('./bridge.cjs');
 const {telemetry}=require('./standalone.cjs');
 
-async function demo({sdk=false,embedded=false}={}){
+async function demo({sdk=false,embedded=false,checkpoint=false}={}){
  const rows=[],frames=[],httpBodies=[];
  const {randomUUID}=require('node:crypto');
  const tasks=require('./tasks.cjs').registry(),task=randomUUID(),branch=randomUUID();let parent=null;
@@ -43,12 +43,13 @@ async function demo({sdk=false,embedded=false}={}){
   if(bridge)await once(bridge.server,'listening');
   const url=bridge&&`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
   const client=direct||(sdk?(await import('./sdk/index.mts')).createVeyra({baseURL:url.slice(0,-'/responses'.length),apiKey:'local-fixture'}):null);
+  const managed=direct?.tasks.create({budget:1000}).branch();
   const last=[...follow,answer,{role:'user',content:'Finish.'}];
   for(const input of [first,follow,last]){
    const turn=randomUUID();
-   const ticket=(direct?direct.registerTurn:tasks.issue)({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
+   const ticket=direct?undefined:tasks.issue({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
    if(client){
-    const stream=await client.responses.stream({model:'demo-model',input},{ticket,signal:AbortSignal.timeout(5000)});
+    const stream=await (managed??client).responses.stream({model:'demo-model',input},{ticket,signal:AbortSignal.timeout(5000)});
     const received=await Array.fromAsync(stream.events);
     assert.deepEqual(received,events('resp_'+(rows.length)));
     assert.equal(stream.id,rows.at(-1).id);assert.equal(stream.transport,rows.at(-1).transport);
@@ -63,13 +64,21 @@ async function demo({sdk=false,embedded=false}={}){
   assert.equal(frames[1].previous_response_id,'resp_1');assert.deepEqual(frames[1].input,[follow.at(-1)]);
   assert.equal(frames[2].previous_response_id,'resp_2');assert.equal(httpBodies.length,1);assert.deepEqual(httpBodies[0].input,last);
   if(direct)assert.deepEqual(direct.recent().reverse(),rows);
+  if(managed){
+   const packet=managed.checkpoint({goal:'Review transport',next:'Check the fallback before continuing.'});
+   assert.equal(packet.window.turns,3);
+   assert.equal(managed.health().attempts,3);
+   assert.deepEqual(managed.recent().flatMap(r=>r.health.alerts),[{kind:'budget',before:1000,after:848}]);
+   if(checkpoint)return packet;
+  }
   return rows;
  }finally{bridge?.close();direct?.close()}
 }
 module.exports={demo};
-if(require.main===module)demo({sdk:process.argv.includes('--sdk'),embedded:process.argv.includes('--embedded')}).then(rows=>{
+if(require.main===module)demo({sdk:process.argv.includes('--sdk'),embedded:process.argv.includes('--embedded')||process.argv.includes('--checkpoint'),checkpoint:process.argv.includes('--checkpoint')}).then(rows=>{
  console.error('Veyra demo | simulated upstream, no credentials, no billable requests');
- if(process.argv.includes('--jsonl'))for(const row of rows)console.log(JSON.stringify(row));
+ if(process.argv.includes('--checkpoint'))console.log(JSON.stringify(rows,null,2));
+ else if(process.argv.includes('--jsonl'))for(const row of rows)console.log(JSON.stringify(row));
  else{
   console.table(rows.map(({transport,mode,fallback,bytesIn,bytesOut,firstEventMs,textMs,totalMs})=>({transport,mode,fallback:fallback||'-',bytesIn,bytesOut,firstEventMs,textMs,totalMs})));
   console.log('1. Full history.  2. Verified suffix only.  3. Missing upstream state: full SSE fallback.');

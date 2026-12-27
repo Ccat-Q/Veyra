@@ -1,3 +1,4 @@
+import { taskAPI } from './branches.cjs';
 import { createClient } from './client.mts';
 import { direct } from './direct.cjs';
 
@@ -17,5 +18,5 @@ export function buildEmbedded({ apiKey, baseURL, models, transport = 'auto' }: E
       !['auto','ws','sse'].includes(transport)) throw new TypeError('Invalid models or transport');
   const driver = direct({ id: 'embedded', baseUrl: url.origin + '/v1', models: [...models], transport }, fixtures);
   const { responses } = createClient(apiKey, driver.send);
-  return { responses, close: driver.close, registerTurn: driver.registerTurn, recent: driver.recent };
+  return { responses, tasks: taskAPI(driver, responses), close: driver.close, registerTurn: driver.registerTurn, recent: driver.recent };
 }

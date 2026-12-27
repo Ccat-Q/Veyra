@@ -12,14 +12,14 @@ function registry(now=Date.now,store=null){
   for(const [key,v] of tickets)if(v.expires<=now())tickets.delete(key);
   for(const [key,v] of groups)if(v.expires<=now())groups.delete(key);
  }
- function issue(v){
+ function issue(v,expectedGroup){
   prune();
   if(!v||typeof v!=='object'||Object.keys(v).some(k=>!fields.includes(k))||!fields.slice(0,4).every(k=>valid(v[k]))||
      (v.parent!=null&&(!valid(v.parent)||v.parent===v.turn)))return null;
   if(v.activity!==undefined&&!['work','progress','poll','approval','backoff'].includes(v.activity))return null;
   if(v.budget!==undefined&&(!Number.isSafeInteger(v.budget)||v.budget<=0))return null;
   if(tickets.size>=1024)return null;
-  const ticket=randomUUID();tickets.set(ticket,{...v,expires:now()+60000});return ticket;
+  const ticket=randomUUID();tickets.set(ticket,{...v,expectedGroup,expires:now()+60000});return ticket;
  }
  function claim(ticket,scope,input){
   if(!valid(ticket))return null;
@@ -32,6 +32,7 @@ function registry(now=Date.now,store=null){
    v.turn=alias(v.turn);v.logical=alias(v.logical);if(v.parent)v.parent=alias(v.parent);
   }
   let g=groups.get(key);
+  if(v.expectedGroup!==undefined&&v.expectedGroup!==g?.group)return null;
   if(!g){
    if(groups.size>=256)return null;
    g=store?.recover(key)||{group:randomUUID(),turns:new Map(),budget:v.budget};groups.set(key,g);

@@ -42,11 +42,12 @@ node demo.cjs --jsonl > demo.jsonl
 ```sh
 node demo.cjs --sdk       # 经临时回环桥
 node demo.cjs --embedded  # 在 Agent 进程内运行，不监听端口
+node demo.cjs --checkpoint > demo-handoff.json  # 生成可在控制台审阅的交接包
 ```
 
-两条命令跑同一组三轮请求，都使用模拟上游。已有独立桥时用 `createVeyra`，需要在 Agent 进程内直接连接上游时用 `createEmbeddedVeyra`。后者支持本地任务登记、读取最近记录和关闭连接池。当前提供源码预览，尚未发布 npm 包。
+三个示例都使用同一组模拟请求。已有独立桥时用 `createVeyra`，需要在 Agent 进程内直接连接上游时用 `createEmbeddedVeyra`。后者支持本地任务登记、读取最近记录和关闭连接池。当前提供源码预览，尚未发布 npm 包。
 
-[接入示例与终态处理](docs/sdk.md) · [查看控制台版本](docs/console.md#关于与版本)
+[接入示例与终态处理](docs/sdk.md) · [任务、分支和重试](docs/sdk.md#任务分支和重试) · [查看控制台版本](docs/console.md#关于与版本)
 
 ## 接入自己的客户端
 
