@@ -34,4 +34,4 @@ OpenTelemetry、Python SDK 和托管能力根据实际需求决定。后续会�
 - [GitHub Actions 构建记录](https://github.com/Ccat-Q/Veyra/actions/runs/52038525989)：已构建 Linux AMD64 镜像，通过容器启动和健康检查，导出镜像与校验文件。未验证真实上游。
 - 已提供[三轮本机演示、离线汇总和独立试用模板](acceptance.md)，模拟缺失历史时的安全回退。
 - 待完成：独立于 Magpie 和原供应商的真实第二上游、非作者十分钟试用与发布前审查。当前为开发预览，不是正式发行版。
-- 已采用 [Apache-2.0](../LICENSE)。一次真实 Magpie Responses 联调通过：客户端 SSE、桥出站 WebSocket 全量发送，收到文本增量和唯一的完成事件。该记录不覆盖跨轮增量、故障回退或第二个独立供应商。
+- 已采用 [Apache-2.0](../LICENSE)。Magpie Responses 实测覆盖 WS full、WS delta 和指定 SSE，三次均为 HTTP 200 且完成事件各一次。第二轮文本未精确匹配预期，尚未确认续传语义；未验证真实故障回退或第二个独立供应商。
