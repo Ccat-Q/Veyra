@@ -37,6 +37,16 @@ node demo.cjs --jsonl > demo.jsonl
 
 > **安全边界**　连接中断不等于请求没有执行。如果上游是否已执行无法确认，Veyra 不会盲目重放。详见[传输与安全设计](docs/architecture.md)。
 
+## TypeScript SDK · v0.5.0-dev
+
+```sh
+node demo.cjs --sdk
+```
+
+这条命令通过 TypeScript 客户端跑同一组三轮请求，不需要另起服务。使用自己的客户端时，SDK 连接已经启动的独立桥，返回桥请求 ID、上游传输方式和异步事件流。当前提供源码预览，尚未发布 npm 包。
+
+[接入示例与终态处理](docs/sdk.md) · [查看控制台版本](docs/console.md#关于与版本)
+
 ## 接入自己的客户端
 
 ```sh

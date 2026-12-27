@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {createBridge}=require('./bridge.cjs');
 const {telemetry}=require('./standalone.cjs');
 
-async function demo(){
+async function demo({sdk=false}={}){
  const rows=[],frames=[],httpBodies=[];
  const {randomUUID}=require('node:crypto');
  const tasks=require('./tasks.cjs').registry(),task=randomUUID(),branch=randomUUID();let parent=null;
@@ -37,10 +37,18 @@ async function demo(){
  try{
   await once(bridge.server,'listening');
   const url=`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
+  const client=sdk?(await import('./sdk/index.mts')).createVeyra({baseURL:url.slice(0,-'/responses'.length),apiKey:'local-fixture'}):null;
   const last=[...follow,answer,{role:'user',content:'Finish.'}];
   for(const input of [first,follow,last]){
    const turn=randomUUID();
    const ticket=tasks.issue({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
+   if(client){
+    const stream=await client.responses.stream({model:'demo-model',input},{ticket,signal:AbortSignal.timeout(5000)});
+    const received=await Array.fromAsync(stream.events);
+    assert.deepEqual(received,events('resp_'+(rows.length)));
+    assert.equal(stream.id,rows.at(-1).id);assert.equal(stream.transport,rows.at(-1).transport);
+    continue;
+   }
    const response=await fetch(url,{method:'POST',headers:{'x-veyra-ticket':ticket,authorization:'Bearer local-fixture','content-type':'application/json'},body:JSON.stringify({model:'demo-model',stream:true,input}),signal:AbortSignal.timeout(5000)});
    assert.equal(response.status,200);assert.match(await response.text(),/response.completed/);
    const row=rows.at(-1);assert.equal(response.headers.get('x-veyra-bridge-id'),row.id);
@@ -53,7 +61,7 @@ async function demo(){
  }finally{bridge.close()}
 }
 module.exports={demo};
-if(require.main===module)demo().then(rows=>{
+if(require.main===module)demo({sdk:process.argv.includes('--sdk')}).then(rows=>{
  console.error('Veyra demo | simulated upstream, no credentials, no billable requests');
  if(process.argv.includes('--jsonl'))for(const row of rows)console.log(JSON.stringify(row));
  else{

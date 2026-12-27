@@ -4,8 +4,8 @@ const {Readable}=require('node:stream');
 const {execFileSync}=require('node:child_process');
 const path=require('node:path');
 const {inspect}=require('./inspect.cjs');
-test('demo emits three machine-readable events and no private request data',async()=>{
- const out=execFileSync(process.execPath,[path.join(__dirname,'demo.cjs'),'--jsonl'],{timeout:10000,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+for(const client of ['fetch','sdk'])test(`${client} emits three machine-readable events and no private request data`,async()=>{
+ const out=execFileSync(process.execPath,[path.join(__dirname,'demo.cjs'),'--jsonl',...(client==='sdk'?['--sdk']:[])],{timeout:10000,encoding:'utf8',stdio:['ignore','pipe','pipe']});
  assert.doesNotMatch(out,/Synthetic question|demo reply|local-fixture|msg_demo/);
  const rows=out.trim().split('\n').map(JSON.parse);
  assert.equal(new Set(rows.map(r=>r.task.group)).size,1);
