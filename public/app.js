@@ -220,6 +220,7 @@ async function refresh(manual=false){
     if(epoch!==activeSource&&state){s.active=state.active;s.bridges=state.bridges;}
     if(state?.routes?.version!==s.routes?.version)draftRoutes={};
     if(state&&state.source?.access!==s.source?.access){closeDialog();quoteData=null;draftRoutes={}}
+    VeyraConsole.setSource('Magpie',s.source?.access);
     state=s;if(!showPage(page))page='home';updated=Date.now();stale='';$('gate').hidden=true;$('shell').hidden=false;
     if(manual)toast(tr('已更新运行数据','Data refreshed'));
     connect();

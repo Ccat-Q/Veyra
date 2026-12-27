@@ -47,6 +47,7 @@ function render(){
  $('importCheck').hidden=!source.allows('handoff');$('open').hidden=!source.allows('file');
  const name=kind==='native'?'Native':'JSONL';
  document.querySelector('.crumb span').textContent=name;
+ VeyraConsole.setSource(name,'observe');
  document.title='Veyra · '+name;
  text('sideFoot',name+' · '+t('只读','Read only'));
 

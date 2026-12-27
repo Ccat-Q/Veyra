@@ -1,5 +1,6 @@
 'use strict';
 window.VeyraConsole=(()=>{
+const version='v0.5.0-dev';
 const $=id=>document.getElementById(id);
 $('shell').insertAdjacentHTML('afterbegin',`    <button id="scrim" aria-label="关闭导航" tabindex="-1" type="button"></button>
     <aside id="sidebar" aria-label="控制台侧栏">
@@ -11,6 +12,7 @@ $('shell').insertAdjacentHTML('afterbegin',`    <button id="scrim" aria-label="�
       <nav id="nav" aria-label="主要导航"></nav>
       <label class="language"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select id="language" aria-label="语言"><option value="auto">跟随浏览器</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
       <footer id="sideFoot"></footer>
+      <button id="aboutButton" aria-haspopup="dialog" type="button"><span id="aboutLabel"></span><span>${version}</span></button>
     </aside>
     <div id="stage">
       <header id="topbar">
@@ -34,6 +36,7 @@ let english=isEnglish();
 const tr=(zh,en)=>english?en:zh;
 const picker=$('language');
 function localize(){
+ $('aboutLabel').textContent=tr('关于','About');
  document.documentElement.lang=english?'en':'zh-CN';
  document.querySelector('.skip').textContent=tr('跳到主要内容','Skip to content');
  for(const [id,label] of Object.entries({language:tr('语言','Language'),scrim:tr('关闭导航','Close navigation'),sidebar:tr('控制台侧栏','Sidebar'),closeNav:tr('关闭导航','Close navigation'),nav:tr('主要导航','Main navigation'),openNav:tr('打开导航','Open navigation')}))$(id).setAttribute('aria-label',label);
@@ -107,5 +110,28 @@ function adapter(kind,source={}){
   return ['home','history'].includes(name)||ops.has(({route:'route',providers:'provider',test:'quote',live:'events'})[name]);
  }};
 }
-return {adapter,english,onLanguage,menu,themeControl,glyph};
+const about=document.createElement('dialog');
+about.id='aboutDialog';about.setAttribute('aria-labelledby','aboutTitle');
+document.body.append(about);
+function setSource(name,access){
+ const label=name==='JSONL'?tr('本地文件，只读','Local file, read only'):
+  access==='manage'?tr('管理','Manage'):tr('只读','Read only');
+ const info=`${name} · ${label}`;
+ if(about.open&&info!==about.dataset.info)about.close();
+ about.dataset.info=info;
+}
+$('aboutButton').onclick=()=>{
+ menu(false);
+ (compactNav.matches?$('openNav'):$('aboutButton')).focus({preventScroll:true});
+ about.innerHTML=`<div class="aboutHead"><h2 id="aboutTitle">${tr('关于 Veyra','About Veyra')}</h2><button id="aboutClose" type="button" autofocus>${tr('关闭','Close')}</button></div>
+ <p>${tr('Veyra 为 AI Agent 选择 Responses 传输路径，校验增量续传条件，并记录回退原因。','Veyra routes Responses requests for AI agents, checks when a turn can send a delta, and records why a request fell back.')}</p>
+ <dl><dt>${tr('控制台版本','Console version')}</dt><dd>${version}</dd>
+ <dt>${tr('来源与权限','Source and access')}</dt><dd id="aboutSource"></dd>
+ <dt>${tr('许可证','License')}</dt><dd>Apache-2.0</dd></dl>
+ <footer>© 2026 Ccat_Q</footer>`;
+ $('aboutSource').textContent=about.dataset.info;
+ $('aboutClose').onclick=()=>about.close();
+ about.showModal();
+};
+return {adapter,english,onLanguage,menu,themeControl,glyph,setSource};
 })();

@@ -50,8 +50,21 @@
  if(api==='quote'&&scenario==='cost')return answer({error:'模拟超出预算'},400);if(api==='quote')return answer({quote:'quote-qa',estimate:.024,calls:2,price:'模拟报价',maxOutput:512});if(api==='run'){if(b.quote!=='quote-qa')errors.push('quote mismatch');testing=true}if(api==='stop')testing=false;
  return answer({ok:true})};
  window.addEventListener('error',e=>errors.push('error '+e.message+' at '+e.lineno));window.addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));
+ async function about(){
+  const mobile=visible($('#openNav'));
+  if(mobile){click('#openNav');check($('#openNav').ariaExpanded==='true','open drawer for About')}
+  click('#aboutButton');
+  const dialog=$('#aboutDialog');
+  await wait(()=>dialog?.open&&visible(dialog),'About opens');
+  if(mobile)check($('#openNav').ariaExpanded==='false'&&!document.body.classList.contains('menu'),'About closes drawer');
+  for(const value of ['v0.5.0-dev','Apache-2.0','Magpie'])check(dialog.innerText.includes(value),'About missing '+value);
+  check(dialog.getBoundingClientRect().width<=innerWidth+1&&dialog.scrollWidth<=dialog.clientWidth+1,'About horizontal overflow');
+  measure('about');
+  click('#aboutClose');
+  await wait(()=>!dialog.open&&document.activeElement===$(mobile?'#openNav':'#aboutButton'),'About restores focus');
+ }
  const steps={
- async home(){await wait(()=>visible($('#shell')),'shell');await paused(80);check(document.documentElement.classList.contains('dark')===matchMedia('(prefers-color-scheme:dark)').matches,'system theme');check(all('#nav a').length>=6,'six nav items');measure('home')},
+ async home(){await wait(()=>visible($('#shell')),'shell');await paused(80);check(document.documentElement.classList.contains('dark')===matchMedia('(prefers-color-scheme:dark)').matches,'system theme');check(all('#nav a').length>=6,'six nav items');measure('home');await about()},
  async theme(){for(const v of ['light','dark','auto']){await select('#scheme',v);check(document.documentElement.classList.contains('dark')===(v==='dark'||v==='auto'&&matchMedia('(prefers-color-scheme:dark)').matches),'theme '+v)}for(const opt of ['15','1440','10080','43200','60'])await select('#range',opt);for(const m of ['volume','latency'])click(`[data-metric="${m}"]`);click(act('refresh'));await paused(60);measure('theme')},
  async keyboard(){let s=$('#chart svg');check(visible(s),'chart');s.focus();oldGuide=$('#guide')?.textContent;action('focus chart + ArrowLeft')},
  async live(){await nav('live');await select('#filter-status','slow');check(all('[data-row]').length===1,'slow filter');click(act('reset'));check(all(act('cancel')).length===1,'young request must not cancel');click(act('cancel'));click('#dialog '+act('close'));check(!posts.includes('cancel'),'cancel dismissed');await commit('cancel');await commit('restart');measure('live done')},

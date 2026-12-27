@@ -24,7 +24,7 @@ async function main(){
   await js(`Promise.all(document.body.getAnimations().map(a=>a.finished)).then(()=>true)`);
   return js(`getComputedStyle(document.body).backgroundColor+' '+getComputedStyle(document.body).color`);
  }
- async function navigation(width){
+ async function navigation(width,source='JSONL'){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
   const mobile=width<500;
   assert.equal(await js(`$('openNav').getClientRects().length>0`),mobile,`drawer trigger ${width}`);
@@ -32,7 +32,16 @@ async function main(){
    await js(`$('${open?'openNav':'closeNav'}').click()`);
    assert.equal(await js(`$('openNav').getAttribute('aria-expanded')`),String(open),`drawer ${open}`);
   }
-  if(mobile){await drawer(true);await drawer(false)}
+  if(mobile){await drawer(true);await drawer(false);await drawer(true)}
+  assert(await js(`$('aboutButton').getClientRects().length>0&&!$('aboutButton').disabled`),`About trigger ${source} ${width}`);
+  await js(`$('aboutButton').focus();$('aboutButton').click()`);
+  assert(await js(`$('aboutDialog').open&&$('aboutDialog').getClientRects().length>0`),'About opens');
+  if(mobile)assert(await js(`$('openNav').ariaExpanded==='false'&&!document.body.classList.contains('menu')`),'About closes drawer');
+  const about=await js(`$('aboutDialog').innerText`);
+  for(const value of ['v0.5.0-dev','Apache-2.0',source])assert(about.includes(value),`About missing ${value}`);
+  assert(await js(`$('aboutDialog').getBoundingClientRect().width<=innerWidth+1&&$('aboutDialog').scrollWidth<=$('aboutDialog').clientWidth+1`),`About horizontal overflow ${width}`);
+  await js(`$('aboutClose').focus();$('aboutClose').click();new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+  assert(await js(`!$('aboutDialog').open&&document.activeElement===$('${mobile?'openNav':'aboutButton'}')`),`About restores focus ${width}`);
   await js(`$('tasks').open=false`);
   for(const hash of ['tasks','history']){
    if(mobile)await drawer(true);
@@ -155,7 +164,7 @@ async function main(){
   await diagnostics();
   assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
   for(const width of [390,1440]){
-   await navigation(width);
+   await navigation(width,'Native');
    const light=await preferences('zh','light');
    const dark=await preferences('en','dark');
    assert.notEqual(dark,light,'native theme updates rendered colors');

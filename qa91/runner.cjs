@@ -37,6 +37,7 @@ async function main(){
      const manifest=await call('Page.getAppManifest'), install=await call('Page.getInstallabilityErrors');
      if(manifest.errors.length||!manifest.data||install.installabilityErrors.length)throw Error(JSON.stringify([manifest.errors,install]));
      if(width===390){
+      await js(`Promise.all(document.getElementById('sidebar').getAnimations().map(a=>a.finished)).then(()=>true)`);
       for(const [x,to,open] of [[22,160,true],[180,58,false]]){
        for(const [type,pos] of [['touchStart',x],['touchMove',x+(to-x)/3],['touchMove',to],['touchEnd',to]])await call('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:pos,y:108}]});
        await js('new Promise(resolve=>setTimeout(resolve,320))');

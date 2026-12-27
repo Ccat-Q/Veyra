@@ -277,3 +277,18 @@ body:is([data-page=home],[data-page=live],[data-page=history],[data-page=audit])
  .provider-fields{grid-template-columns:minmax(0,1fr);gap:13px}
  #providerForm :is(input,select,textarea),#providerJson{font-size:16px}
 }
+
+#aboutButton{margin-top:12px;flex:none;justify-content:space-between;min-height:44px;padding:0 7px;color:var(--soft);font-size:13px;border-radius:6px}
+#aboutButton span+span,#aboutDialog dd:first-of-type{font-variant-numeric:tabular-nums;font-weight:600;color:var(--accent)}
+#aboutDialog{padding:16px 24px 22px;width:min(440px,92vw);border:1px solid var(--line);border-radius:12px;box-shadow:none;background:var(--paper);color:var(--ink)}
+#aboutDialog .aboutHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#aboutTitle{font-size:20px;letter-spacing:-.02em}
+#aboutDialog p,#aboutDialog dt,#aboutDialog footer{color:var(--soft);line-height:1.65}
+#aboutDialog p{margin-top:8px}
+#aboutDialog dl{display:grid;grid-template-columns:auto 1fr;gap:12px;margin:20px 0;padding:16px 0;border-block:1px solid var(--line)}
+#aboutDialog dd{text-align:right;overflow-wrap:anywhere;margin:0}
+#aboutDialog footer{font-size:13px}
+#aboutDialog #aboutClose{min-width:44px;min-height:44px;border:0;border-radius:6px;padding:0 10px;background:transparent;color:var(--soft)}
+#aboutButton:hover,#aboutDialog #aboutClose:hover{background:var(--hover);text-decoration:underline}
+#aboutButton:active,#aboutDialog #aboutClose:active{background:var(--active)}
+#aboutButton:focus-visible,#aboutClose:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
