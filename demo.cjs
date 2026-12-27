@@ -40,7 +40,7 @@ async function demo(){
   const last=[...follow,answer,{role:'user',content:'Finish.'}];
   for(const input of [first,follow,last]){
    const turn=randomUUID();
-   const ticket=tasks.issue({task,branch,turn,parent,logical:randomUUID()});parent=turn;
+   const ticket=tasks.issue({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
    const response=await fetch(url,{method:'POST',headers:{'x-veyra-ticket':ticket,authorization:'Bearer local-fixture','content-type':'application/json'},body:JSON.stringify({model:'demo-model',stream:true,input}),signal:AbortSignal.timeout(5000)});
    assert.equal(response.status,200);assert.match(await response.text(),/response.completed/);
    const row=rows.at(-1);assert.equal(response.headers.get('x-veyra-bridge-id'),row.id);

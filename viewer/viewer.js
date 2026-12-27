@@ -29,7 +29,7 @@ function render(){
   text('activeTitle',t('实时请求','In flight')+' · '+active.length);drawActive();
  }
  if($('panel').hidden)return;
- drawTasks();drawChains();
+ drawHealth();drawTasks();drawChains();
  const c=stats.counts;$('stats').replaceChildren();
  for(const [k,v] of [[t('完成 / 总数','Completed / total'),`${c.completed} / ${c.requests}`],['Full / Delta',`${c.full} / ${c.delta}`],[t('回退','Fallback'),c.fallback],[t('平均首正文','Mean first text'),ms(stats.times.textMs.mean)]]){const n=el('div',k);n.append(el('b',v));$('stats').append(n)}
  const key=$('filter').value||'all';$('filter').ariaLabel=t('筛选请求','Filter requests');$('filter').replaceChildren();
@@ -46,14 +46,19 @@ function render(){
  if(!list.length)text('list',t('没有符合条件的记录','No matching records'));
  text('page',`${page+1} / ${Math.max(1,Math.ceil(list.length/20))}`);$('prev').disabled=!page;$('next').disabled=(page+1)*20>=list.length;
 }
-function reset(){if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren()}
+function reset(){if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
 async function read(file){
  if(!file||busy)return;disconnect();reset();busy=true;render();
  try{
-  const log=VeyraLog.summary(),ring=[];let n=0,tail='',skip=false;
+  const log=VeyraLog.summary(),health=VeyraHealth.create(),ring=[];let n=0,tail='',skip=false;
   function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','fullReason','diffIndex','toolBytesDelta','instance','parentId','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}if(r.usage){const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;const input=count(r.usage.input),cached=count(r.usage.cached);safe.usage={input,output:count(r.usage.output),cached:input!==null&&cached!==null&&cached<=input?cached:null}}
    const task=r.task;
    if(task&&[safe.instance,task.group,task.turn,...(task.parent==null?[]:[task.parent])].every(x=>typeof x==='string'&&/^[0-9a-f-]{36}$/.test(x))&&Number.isSafeInteger(task.attempt)&&task.attempt>0)safe.task={group:task.group,turn:task.turn,attempt:task.attempt,parent:task.parent,orphan:task.orphan===true};
+   if(safe.task){
+    safe.repeated=r.repeated===true;
+    if(Number.isSafeInteger(task.budget)&&task.budget>0)safe.task.budget=task.budget;
+    safe.health=health.add(safe);
+   }
    ring[n++%1000]=safe}
   for await(const chunk of file.stream().pipeThrough(new TextDecoderStream())){
    const parts=chunk.split('\n');
@@ -129,6 +134,8 @@ function drawTasks(){
   group.sort((a,b)=>a.start-b.start);
   const turns=new Map();for(const {task} of group)if(!turns.has(task.turn))turns.set(task.turn,turns.size+1);
   host.append(el('h3',group[0].task.group.slice(0,8)+' · '+date(group[0].start)));
+  const latest=group.reduce((best,r)=>r.health&&(!best||r.health.attempts>best.attempts)?r.health:best,null);
+  if(latest)host.append(el('p',t('已知输入 / 输出','Known input / output')+` · ${latest.coverage?latest.input+' / '+latest.output:'—'} · `+t('用量覆盖','Coverage')+` ${latest.coverage}/${latest.attempts}`));
   for(const r of group){
    const task=r.task,btn=el('button','');btn.className='record';btn.onclick=()=>details(r);
    const from=task.orphan?'? → ':task.parent?(turns.get(task.parent)||'?')+' → ':'';
@@ -136,4 +143,26 @@ function drawTasks(){
    host.append(btn);
   }
  }
+}
+
+function drawHealth(){
+ const host=$('alerts');host.replaceChildren();
+ const labels={
+  growth:[t('输入突增','Input spike'),t('检查新增附件或工具输出。','Check new attachments or tool output.')],
+  cache:[t('缓存读取率下降','Cache share dropped'),t('核对历史前缀与缓存策略。','Review the prefix and cache policy.')],
+  full:[t('连续全量发送','Consecutive full sends'),t('查看全量原因，确认是否需要续传。','Check the full-send reason and whether reuse was expected.')],
+  repeat:[t('疑似工具重复','Possible tool repetition'),t('核对工具结果是否推动了任务。','Check whether the repeated result advanced the task.')],
+  budget:[t('用量达到预算提醒线','Token budget threshold'),t('核对已知用量和剩余预算。','Review recorded usage and remaining budget.')]
+ };
+ for(const r of rows){
+  for(const a of r.health?.alerts||[]){
+   const [title,help]=labels[a.kind];
+   const evidence=a.kind==='budget'?`${a.after} / ${a.before} tokens`:a.kind==='cache'?`${a.before.toFixed(1)}% → ${a.after.toFixed(1)}%`:a.kind==='growth'?`${a.before} → ${a.after} tokens`:a.after+t(' 轮',' rounds');
+   const btn=el('button','');btn.onclick=()=>details(r);
+   btn.append(el('strong',title),el('span',evidence),el('small',`${r.task.group.slice(0,8)} · ${date(r.start)} · ${help}`));host.append(btn);
+  }
+ }
+ $('health').hidden=!rows.some(r=>r.health);
+ text('healthTitle',t('分支提示','Branch alerts')+' · '+host.childElementCount);
+ text('healthHelp',t('只读提示，点击查看对应请求。未触发规则不等于任务正常。','Read only. Select an alert for details. No alerts does not imply progress.'));
 }

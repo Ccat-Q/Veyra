@@ -36,7 +36,7 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           const base = 'http://127.0.0.1:19085';
-          for (const path of ['/', '/viewer.js', '/chains.js', '/log.js', '/viewer.css']) {
+          for (const path of ['/', '/viewer.js', '/chains.js', '/health.js', '/log.js', '/viewer.css']) {
             const r = await fetch(base + path, {signal: AbortSignal.timeout(5000)});
             assert.equal(r.status, 200);
             if (path === '/') assert.match(await r.text(), /data-native/);

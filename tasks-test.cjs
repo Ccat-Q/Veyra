@@ -30,3 +30,18 @@ test('private socket -> local bridge -> simulated SSE: tasks cross full sends, n
  assert.equal(await send(a,'a'),400);assert.equal(count,2);
  for(const key of [...Object.values(v),a,'PRIVATE_RESPONSE','local-test'])assert(!JSON.stringify(rows).includes(key));
 });
+test('only new paired calls during work can signal repetition; progress and polling break streaks',()=>{
+ const tasks=registry(),base={...event(),budget:25000};let parent=null;
+ function round(activity='work',call_id=id(),result='private-tool-text',extra={}){
+  const turn=id(),ticket=tasks.issue({...base,activity,turn,logical:id(),parent,...extra});
+  const input=[{type:'function_call',name:'lookup',arguments:'{"x":1}',call_id},{type:'function_call_output',call_id,output:result}];
+  const row=tasks.claim(ticket,'A',input);parent=turn;
+  assert(!JSON.stringify(row).includes(result));assert(!JSON.stringify(row).includes(call_id));return row;
+ }
+ const first=id();assert.equal(round('work',first).repeated,false);assert.equal(round().repeated,true);assert.equal(round().repeated,true);
+ assert.equal(round('work',first).repeated,false);
+ for(const kind of ['poll','progress','approval','backoff']){assert.equal(round(kind).repeated,false);assert.equal(round().repeated,false)}
+ assert.equal(round('work',id(),'changed').repeated,false);
+ assert.equal(round('work',id(),'changed',{branch:id()}).repeated,false);
+ assert.equal(tasks.issue({...base,budget:-1}),null);assert.equal(tasks.issue({...base,activity:'invalid'}),null);
+});

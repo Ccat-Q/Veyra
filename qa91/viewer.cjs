@@ -29,6 +29,8 @@ async function main(){
  const group=crypto.randomUUID();let parent=null;
  for(const r of recent){const turn=crypto.randomUUID();r.task={group,turn,parent,attempt:1,orphan:false};parent=turn}
  recent[2].fullReason='previous_response_missing';recent[2].diffIndex=2;recent[2].toolBytesDelta=-111;
+ const engine=require('../viewer/health.js').create();
+ for(const r of recent){r.task.budget=1000;r.health=engine.add(r)}
  const taskLog=recent.map(r=>JSON.stringify(r)).join('\n');
  const panel=require('../native.cjs').native(()=>({active:[{...recent[0],stage:'sent',start:Date.now()-4000,totalMs:null}],recent}));
  panel.server.listen(0,'127.0.0.1');await require('node:events').once(panel.server,'listening');
@@ -39,8 +41,10 @@ async function main(){
    await new Promise(resolve=>setTimeout(resolve,40));
   }throw Error('Live view not ready')}
   await ready();
-  await js(`$('chains').open=true;$('tasks').open=true`);
+  await js(`$('chains').open=true;$('tasks').open=true;$('health').open=true`);
   assert(await js(`document.querySelectorAll('#branches button').length===3&&!$('tasks').hidden`));
+  assert(await js(`$('alerts').childElementCount===1&&$('alerts').textContent.includes('848 / 1000')`));
+  await js(`$('alerts').firstChild.click()`);assert(await js(`$('fields').textContent.includes('432')`));await js(`$('close').click()`);
   await js(`document.querySelector('#branches button:last-child').click()`);
   assert(await js(`$('fields').textContent.includes('-111')`));await js(`$('close').click()`);
   assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
@@ -50,7 +54,7 @@ async function main(){
    await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
   }
   await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
-  assert(await js(`document.querySelectorAll('#branches button').length===3&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
+  assert(await js(`document.querySelectorAll('#branches button').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   console.log('Native viewer OK: SSE, active and recent rows, file import, reconnect');
  }finally{panel.close()}

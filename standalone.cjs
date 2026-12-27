@@ -34,7 +34,8 @@ function telemetry(row){
  const {id,start,end,stage,status,reason,transport,mode,bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,remap}=row;
  return {schema:'veyra.request.v1',id,instance:row.instance,parentId:row.parentId??null,usage:row.usage??null,start,model:row.acceptedModel||null,stage,status,reason,
   transport:row.sentVia||null,mode:row.sentVia?mode:null,fallback:row.fallback||null,remap,
-  ...(row.task?{task:row.task}:{}),
+  ...(row.task?{task:row.task,repeated:row.repeated===true}:{}),
+  ...(row.health?{health:row.health}:{}),
   ...(row.fullReason?{fullReason:row.fullReason}:{}),
   ...(row.diffIndex!=null?{diffIndex:row.diffIndex}:{}),
   ...(row.toolBytesDelta!=null?{toolBytesDelta:row.toolBytesDelta}:{}),
@@ -57,7 +58,12 @@ if(require.main===module){
  const socket=process.env.VEYRA_TASK_SOCKET;
  const tasks=socket?require('./tasks.cjs').registry():null;
  const listener=socket?require('./tasks.cjs').start(socket,tasks):null;
- const app=createBridge({...config,tasks,standalone:true,onFinish:row=>process.stdout.write(JSON.stringify(telemetry(row))+'\n')});
+ const health=require('./viewer/health.js').create();
+ const app=createBridge({...config,tasks,standalone:true,onFinish:row=>{
+  const event=telemetry(row);
+  if(event.task)row.health=health.add(event);
+  process.stdout.write(JSON.stringify(telemetry(row))+'\n');
+ }});
  app.server.once('listening',()=>console.error(`Veyra ready at http://${config.host}:${config.port}/v1`));
  const viewer=config.consolePort?require('./native.cjs').native(()=>nativeSnapshot(app)):null;
  if(viewer){

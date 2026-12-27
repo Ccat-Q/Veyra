@@ -368,8 +368,9 @@ function createBridge(config={}){
    if(settings.standalone)row.acceptedModel=m;
    if(settings.standalone&&settings.tasks&&req.headers['x-veyra-ticket']){
     const identity=hash([row.instance,apiBase,profile?.id,auth,req.headers['openai-project'],req.headers['openai-organization']]);
-    row.task=settings.tasks.claim(req.headers['x-veyra-ticket'],identity);
+    row.task=settings.tasks.claim(req.headers['x-veyra-ticket'],identity,body.input);
     if(!row.task)return error(400,'invalid_task_ticket');
+    row.repeated=row.task.repeated;delete row.task.repeated;
    }
    const pref=preference(body,row.model,settings);
    if(profile&&!settings.standalone&&!pref.test&&pref.route==='auto')pref.route=profile.transport;

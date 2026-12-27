@@ -1,11 +1,12 @@
 'use strict';
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,randomBytes,createHmac}=require('node:crypto');
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const fields=['task','branch','turn','logical','parent'];
+const fields=['task','branch','turn','logical','parent','activity','budget'];
 const valid=v=>typeof v==='string'&&uuid.test(v);
 // Only a trusted local client can allocate a ticket. No request-supplied task metadata.
 function registry(now=Date.now){
+ const keyMaterial=randomBytes(32);
  const tickets=new Map(),groups=new Map();
  function prune(){
   for(const [key,v] of tickets)if(v.expires<=now())tickets.delete(key);
@@ -15,10 +16,12 @@ function registry(now=Date.now){
   prune();
   if(!v||typeof v!=='object'||Object.keys(v).some(k=>!fields.includes(k))||!fields.slice(0,4).every(k=>valid(v[k]))||
      (v.parent!=null&&(!valid(v.parent)||v.parent===v.turn)))return null;
+  if(v.activity!==undefined&&!['work','progress','poll','approval','backoff'].includes(v.activity))return null;
+  if(v.budget!==undefined&&(!Number.isSafeInteger(v.budget)||v.budget<=0))return null;
   if(tickets.size>=1024)return null;
   const ticket=randomUUID();tickets.set(ticket,{...v,expires:now()+60000});return ticket;
  }
- function claim(ticket,scope){
+ function claim(ticket,scope,input){
   if(!valid(ticket))return null;
   const v=tickets.get(ticket);tickets.delete(ticket);
   if(!v||v.expires<=now())return null;
@@ -26,8 +29,9 @@ function registry(now=Date.now){
   const key=JSON.stringify([scope,v.task,v.branch]);let g=groups.get(key);
   if(!g){
    if(groups.size>=256)return null;
-   g={group:randomUUID(),turns:new Map()};groups.set(key,g);
+   g={group:randomUUID(),turns:new Map(),budget:v.budget};groups.set(key,g);
   }
+  if(v.budget!==undefined&&v.budget!==g.budget)return null;
   const old=g.turns.get(v.turn);
   if(old&&(old.parent!==(v.parent??null)||old.logical!==v.logical))return null;
   if(!old&&g.turns.size>=512)return null;
@@ -37,7 +41,23 @@ function registry(now=Date.now){
   const entry=old||{id:randomUUID(),logical:v.logical,parent:v.parent??null,parentAlias:parent?.id??null,attempts:0};
   if(!old)g.turns.set(v.turn,entry);
   g.expires=now()+3600000;
-  return {group:g.group,turn:entry.id,attempt:++entry.attempts,parent:entry.parentAlias,orphan:!!v.parent&&!entry.parentAlias};
+  // Compare only a trailing, unambiguous call/result pair with a new call ID.
+  let repeated=false;
+  if(!old&&v.activity==='work'&&Array.isArray(input)){
+   const call=input.at(-2),result=input.at(-1);
+   if(call?.type==='function_call'&&result?.type==='function_call_output'&&
+      typeof call.call_id==='string'&&call.call_id&&call.call_id===result.call_id&&
+      typeof call.name==='string'&&call.name&&typeof call.arguments==='string'&&
+      typeof result.output==='string'&&result.output.length>0){
+    const sign=parts=>createHmac('sha256',keyMaterial).update(JSON.stringify([g.group,...parts])).digest('hex');
+    const callKey=sign(['id',call.call_id]);
+    if(!Array.from(g.turns.values()).some(t=>t.callKey===callKey)){
+     entry.callKey=callKey;entry.signature=sign(['pair',call.name,call.arguments,result.output]);
+     repeated=parent?.attempts===1&&parent.signature===entry.signature;
+    }
+   }
+  }
+  return {group:g.group,...(g.budget?{budget:g.budget}:{}),repeated,turn:entry.id,attempt:++entry.attempts,parent:entry.parentAlias,orphan:!!v.parent&&!entry.parentAlias};
  }
  return {issue,claim};
 }

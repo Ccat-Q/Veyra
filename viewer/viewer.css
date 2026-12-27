@@ -6,3 +6,5 @@
 #tasks,#chains{border-bottom:1px solid var(--line);padding:16px 0}summary{cursor:pointer;font-weight:600}#branches,#timelines{max-height:55vh;overflow:auto}#timelines h3{font-size:15px;margin:12px 0 0;overflow-wrap:anywhere}#timelines p{margin:4px 0 10px}#timelines section+section{margin-top:24px}
 
 #branches h3{overflow-wrap:anywhere;font-size:14px}#branches .record{grid-template-columns:1fr 1fr 1fr 1fr 1fr}@media(max-width:700px){#branches .record{grid-template-columns:1fr 1fr}}
+
+#health{border-bottom:1px solid var(--line);padding:16px 0}#alerts{max-height:44vh;overflow:auto}#alerts button{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;width:100%;text-align:left;padding:13px 8px;border:0;border-top:1px solid var(--line);border-radius:0}#alerts strong{font-size:14px;color:var(--accent)}#alerts small{width:100%;color:var(--sub);overflow-wrap:anywhere}
