@@ -12,10 +12,10 @@
 
 | 代码证据（以函数为定位点） | 可以复用 | 不能据此承诺 |
 | --- | --- | --- |
-| [桥接](../bridge.cjs) `save`、`take`、`replaySig`、`typedFields` | 以作用域、历史前缀、服务端条目锚点、工具签名及一对一映射验证续接；多候选不命中。空闲池有容量与时间限制。 | 池命中不是稳定任务 ID，重启、超时、分支、压缩都会打断链路。参数签名不等于工具结果重复。 |
-| [传输](../bridge.cjs) `createBridge` 内的 `eligible`、`fallback`、`toolEvents`、`observeSSE` | 对合格的流式 Responses 尝试 WS；匹配后可带 `previous_response_id`。WS 可补缺失的工具参数增量；SSE 旁路采时，原字节透传。 | 客户端显式传前序 ID 或 conversation 不走这条自动增量路径。已发送后断线不保证可恢复；WS 与 SSE 尚非统一事件 API。 |
+| [桥接](../engine.cjs) `save`、`take`、`replaySig`、`typedFields` | 以作用域、历史前缀、服务端条目锚点、工具签名及一对一映射验证续接；多候选不命中。空闲池有容量与时间限制。 | 池命中不是稳定任务 ID，重启、超时、分支、压缩都会打断链路。参数签名不等于工具结果重复。 |
+| [传输](../engine.cjs) `createEngine` 内的 `eligible`、`fallback`、`toolEvents`、`observeSSE` | 对合格的流式 Responses 尝试 WS；匹配后可带 `previous_response_id`。WS 可补缺失的工具参数增量；SSE 旁路采时，原字节透传。 | 客户端显式传前序 ID 或 conversation 不走这条自动增量路径。已发送后断线不保证可恢复；WS 与 SSE 尚非统一事件 API。 |
 | [遥测](../data.py) `insert`、`sync`、`merged`、`rpc` | 可得输入、输出、缓存读取量、传输字节、阶段和耗时。优先用唯一桥 ID，再用无冲突的唯一响应 ID 关联；归档按需读取。 | 关联的是请求，不是任务。缺失或冲突保留未关联；桥的独立记录不能再算一笔费用。不能假定所有档案、Chat 或非受管模型都有这些字段。 |
-| [控制面](../bridge.cjs) `controlState`、[路由](../ops.py) `Routes.apply/change`、[报价](../probe.cjs) `quote` | 可校验实例并取消满 60 秒的活动请求；可变更模型级配置；可估算合成测试费用。 | 取消不是暂停，路由改动影响其他调用方，合成测试的预算上限不是日常任务账单。不能把这些动作接到自动告警上。 |
+| [控制面](../engine.cjs) `controlState`、[路由](../ops.py) `Routes.apply/change`、[报价](../probe.cjs) `quote` | 可校验实例并取消满 60 秒的活动请求；可变更模型级配置；可估算合成测试费用。 | 取消不是暂停，路由改动影响其他调用方，合成测试的预算上限不是日常任务账单。不能把这些动作接到自动告警上。 |
 
 ## 方向一：长会话守护的最小可用版本
 

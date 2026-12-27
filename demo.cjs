@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const {createBridge}=require('./bridge.cjs');
 const {telemetry}=require('./standalone.cjs');
 
-async function demo({sdk=false}={}){
+async function demo({sdk=false,embedded=false}={}){
  const rows=[],frames=[],httpBodies=[];
  const {randomUUID}=require('node:crypto');
  const tasks=require('./tasks.cjs').registry(),task=randomUUID(),branch=randomUUID();let parent=null;
@@ -28,20 +28,25 @@ async function demo({sdk=false}={}){
   }
   close(){this.readyState=3}
  }
- const bridge=createBridge({tasks,standalone:true,profile:{id:'demo',baseUrl:'https://fixture.invalid/v1',models:['demo-model'],transport:'auto'},
+ const fixtures={
   WebSocket:FixtureSocket,fetch:async(_,init)=>{
    httpBodies.push(JSON.parse(init.body));
    return new Response(events('resp_3').map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
-  },onFinish:r=>rows.push(telemetry(r))});
- bridge.listen(0);
+  },onFinish:r=>rows.push(telemetry(r))};
+ const profile={id:'demo',baseUrl:'https://fixture.invalid/v1',models:['demo-model'],transport:'auto'};
+ const bridge=embedded?null:createBridge({...fixtures,tasks,standalone:true,profile});
+ const direct=embedded?(await import('./sdk/internal/embedded.mts')).buildEmbedded({
+  baseURL:profile.baseUrl,models:profile.models,apiKey:'local-fixture'
+ },fixtures):null;
+ bridge?.listen(0);
  try{
-  await once(bridge.server,'listening');
-  const url=`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
-  const client=sdk?(await import('./sdk/index.mts')).createVeyra({baseURL:url.slice(0,-'/responses'.length),apiKey:'local-fixture'}):null;
+  if(bridge)await once(bridge.server,'listening');
+  const url=bridge&&`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
+  const client=direct||(sdk?(await import('./sdk/index.mts')).createVeyra({baseURL:url.slice(0,-'/responses'.length),apiKey:'local-fixture'}):null);
   const last=[...follow,answer,{role:'user',content:'Finish.'}];
   for(const input of [first,follow,last]){
    const turn=randomUUID();
-   const ticket=tasks.issue({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
+   const ticket=(direct?direct.registerTurn:tasks.issue)({task,branch,turn,parent,logical:randomUUID(),budget:1000});parent=turn;
    if(client){
     const stream=await client.responses.stream({model:'demo-model',input},{ticket,signal:AbortSignal.timeout(5000)});
     const received=await Array.fromAsync(stream.events);
@@ -57,11 +62,12 @@ async function demo({sdk=false}={}){
   assert.deepEqual(rows.map(r=>[r.transport,r.mode,r.fallback]),[['ws','full',null],['ws','delta',null],['sse','full','missing']]);
   assert.equal(frames[1].previous_response_id,'resp_1');assert.deepEqual(frames[1].input,[follow.at(-1)]);
   assert.equal(frames[2].previous_response_id,'resp_2');assert.equal(httpBodies.length,1);assert.deepEqual(httpBodies[0].input,last);
+  if(direct)assert.deepEqual(direct.recent().reverse(),rows);
   return rows;
- }finally{bridge.close()}
+ }finally{bridge?.close();direct?.close()}
 }
 module.exports={demo};
-if(require.main===module)demo({sdk:process.argv.includes('--sdk')}).then(rows=>{
+if(require.main===module)demo({sdk:process.argv.includes('--sdk'),embedded:process.argv.includes('--embedded')}).then(rows=>{
  console.error('Veyra demo | simulated upstream, no credentials, no billable requests');
  if(process.argv.includes('--jsonl'))for(const row of rows)console.log(JSON.stringify(row));
  else{

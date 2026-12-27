@@ -1,5 +1,7 @@
 **
 !bridge.cjs
+!engine.cjs
+!telemetry.cjs
 !standalone.cjs
 !native.cjs
 !viewer/

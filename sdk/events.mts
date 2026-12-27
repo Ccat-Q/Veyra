@@ -18,7 +18,7 @@ function parseData(data: string): ResponseEvent {
   return event as ResponseEvent;
 }
 
-export async function* parseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<ResponseEvent> {
+export async function* parseEvents(body: ReadableStream<Uint8Array>, onTerminal?: (event: ResponseEvent) => void): AsyncGenerator<ResponseEvent> {
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let firstLine = true, afterCR = false, released = false;
@@ -66,7 +66,7 @@ export async function* parseEvents(body: ReadableStream<Uint8Array>): AsyncGener
           const event = parseData(data.join('\n'));
           data.length = 0;
           const done = terminal.has(event.type);
-          if (done) release();
+          if (done) { onTerminal?.(event); release(); }
           yield event;
           if (done) return;
         } else if (field === 'data') {

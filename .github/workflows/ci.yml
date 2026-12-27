@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Check SDK types
-        run: npm exec --yes --package=typescript@5.9.3 -- tsc --strict --noEmit --target es2023 --module nodenext --allowImportingTsExtensions sdk/index.mts
+        run: npm exec --yes --package=typescript@5.9.3 -- tsc --strict --noEmit --target es2023 --module nodenext --allowImportingTsExtensions sdk/index.mts sdk/embedded.mts
       - run: node --test *-test.cjs
       - run: python3 -I -B ops-test.py
       - run: python3 -B data-test.py
