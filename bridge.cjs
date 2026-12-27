@@ -227,7 +227,10 @@ function controlState(now = Date.now,onFinish) {
   ref.finish('cancelled',499,'operator');ref.abort();
   return json(res,200,{ok:true,instance,id:args.id});
  }
- return {register,handle,get draining(){return draining},drain(){draining=true}};
+ function snapshot(project){
+  return {active:Array.from(live.values(),ref=>project(ref.row)),recent:recent.map(project)};
+ }
+ return {register,handle,snapshot,get draining(){return draining},drain(){draining=true}};
 }
 
 // Parse only timing metadata. Forward the wire bytes untouched; skip oversized lines.
@@ -390,7 +393,7 @@ function createBridge(config={}){
   try{ctl.listen(settings.ctl,()=>{fs.chmodSync(settings.ctl,0o660);start()})}finally{process.umask(mask)}
  }
  function close(){state.drain();ctl?.close();server.close(()=>{for(const s of pool.values())drop(s)})}
- return {server,ctl,listen,close};
+ return {server,ctl,listen,close,snapshot:state.snapshot};
 }
 if(require.main!==module)module.exports={take,save,drop,toolEvents,argHash,createBridge};else{
  const profile=require('./providers.cjs').loadProfile(process.env,fs.readFileSync);

@@ -1,0 +1,36 @@
+'use strict';
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+function native(snapshot){
+ const clients=new Set();
+ const assets=new Map();
+ for(const [file,type] of Object.entries({'index.html':'text/html','viewer.js':'text/javascript','log.js':'text/javascript','viewer.css':'text/css'})){
+  let body=fs.readFileSync(path.join(__dirname,'viewer',file),'utf8');
+  if(file==='index.html')body=body.replace("connect-src 'none'","connect-src 'self'").replace('<html lang=', '<html data-native lang=');
+  assets.set(file==='index.html'?'/':'/'+file,{type,body});
+ }
+ const server=http.createServer((req,res)=>{
+  const host=req.headers.host;
+  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'");
+  res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+  if(!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host||'')||(req.headers.origin&&req.headers.origin!==`http://${host}`)||['cross-site','same-site'].includes(req.headers['sec-fetch-site']))return res.writeHead(403).end();
+  if(req.method!=='GET')return res.writeHead(405).end();
+  const asset=assets.get(req.url);
+  if(asset)return res.writeHead(200,{'content-type':asset.type+';charset=utf-8'}).end(asset.body);
+  if(req.url!=='/events')return res.writeHead(404).end();
+  if(clients.size>=12)return res.writeHead(503).end();
+  res.writeHead(200,{'Content-Type':'text/event-stream','X-Accel-Buffering':'no'});
+  clients.add(res);res.once('close',()=>clients.delete(res));
+  res.write('retry: 3000\ndata: '+JSON.stringify(snapshot())+'\n\n');
+ });
+ let last='',idle=0;
+ const timer=setInterval(()=>{
+  if(!clients.size)return;
+  const data=JSON.stringify(snapshot());
+  const same=data===last;if(same&&++idle<15)return;
+  last=data;idle=0;
+  for(const res of clients){if(res.writableLength>1048576)res.destroy();else res.write(same?': ping\n\n':`data: ${data}\n\n`)}
+ },1000);timer.unref();
+ return {server,close(){clearInterval(timer);for(const client of clients)client.end();server.close()}};
+}
+module.exports={native};

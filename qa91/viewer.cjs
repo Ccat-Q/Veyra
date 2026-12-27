@@ -25,5 +25,25 @@ async function main(){
   }
  }
  await js(`$('clear').click()`);assert(await js(`rows.length===0&&$('panel').hidden&&!$('fields').textContent`));assert.deepEqual(errors,[]);console.log('Offline viewer OK: 1002 records, 1 malformed, desktop/mobile, two languages, filter, paging, details, clear');
+ const recent=demo.trim().split('\n').map(line=>JSON.parse(line));
+ const panel=require('../native.cjs').native(()=>({active:[{...recent[0],stage:'sent',start:Date.now()-4000,totalMs:null}],recent}));
+ panel.server.listen(0,'127.0.0.1');await require('node:events').once(panel.server,'listening');
+ try{
+  await call('Page.navigate',{url:`http://127.0.0.1:${panel.server.address().port}/`});
+  async function ready(){for(let i=0;i<100;i++){
+   if(await js(`document.querySelectorAll('#active .record').length===1&&document.querySelectorAll('#list .record').length===3`))return;
+   await new Promise(resolve=>setTimeout(resolve,40));
+  }throw Error('Live view not ready')}
+  await ready();
+  for(const width of [390,1440]){
+   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
+   assert(await js(`document.documentElement.scrollWidth<=innerWidth&&connected`));
+   await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
+  }
+  await js(`read(new File([${JSON.stringify(demo)}],'offline.jsonl'))`);
+  assert(await js(`!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3`));
+  await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
+  console.log('Native viewer OK: SSE, active and recent rows, file import, reconnect');
+ }finally{panel.close()}
 }
 main().catch(e=>{console.error(e.message.slice(0,400));process.exitCode=1}).finally(()=>chrome?.kill('SIGTERM'));

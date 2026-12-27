@@ -4,10 +4,12 @@ services:
     build: .
     environment:
       VEYRA_LISTEN: 0.0.0.0
+      VEYRA_VIEWER_LISTEN: 0.0.0.0
     volumes:
       - ./examples:/config:ro
     ports:
       - "127.0.0.1:19082:19082"
+      - "127.0.0.1:19085:19085"
     read_only: true
     cap_drop: [ALL]
     security_opt:

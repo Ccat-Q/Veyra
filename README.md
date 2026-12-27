@@ -17,7 +17,13 @@ node demo.cjs --jsonl | node inspect.cjs
 
 要接入实际客户端，请先替换示例地址与模型，参阅[独立桥快速启动](docs/standalone.md)。[开发路线图](docs/roadmap.md)列出了正式发布门槛。尚未认证第二个真实上游。
 
-## v0.2.0 开发预览：离线只读控制台
+## v0.2.0 开发预览：独立实时控制台
+
+使用 Node 24 在项目根目录运行 `node standalone.cjs examples/veyra.json`，再打开 [本机控制台](http://127.0.0.1:19085/)。不需要 Magpie 或数据库。示例上游不提供推理，首次启动列表为空。运行 `node demo.cjs --jsonl > demo.jsonl`，选择生成的文件即可体验筛选和详情，再点「返回实时」切回当前进程。
+
+控制台不带登录，只适合可信本机。`consolePort` 省略或设为 `0` 即关闭。请勿将控制台暴露到公网。配置及 Docker 注意事项见[独立桥快速启动](docs/standalone.md)。
+
+### 离线只读控制台
 
 下载源码并解压，保留 `viewer/` 内的四个文件，直接用 Chrome 打开 [viewer/index.html](viewer/index.html)。不需要服务器或 Magpie 登录。选择或拖入独立桥 JSONL，或先在根目录运行 `node demo.cjs --jsonl > demo.jsonl`。文件在浏览器中处理，清除或关闭页面即可丢弃当前视图。
 

@@ -11,7 +11,7 @@ function readModes(file,models){
 }
 function load(file,env=process.env){
  const raw=JSON.parse(fs.readFileSync(file,'utf8'));
- requireConfig(raw&&typeof raw==='object'&&Object.keys(raw).every(k=>['baseUrl','models','port','transport','modesFile'].includes(k)),'configuration fields');
+ requireConfig(raw&&typeof raw==='object'&&Object.keys(raw).every(k=>['baseUrl','models','port','transport','modesFile','consolePort'].includes(k)),'configuration fields');
  const {baseUrl,models,port=19082,transport='auto',modesFile}=raw;
  const u=typeof baseUrl==='string'&&URL.parse(baseUrl);
  requireConfig(u&&u.protocol==='https:'&&!u.username&&!u.password&&!/[?#\\\s]/.test(baseUrl)&&!/(?:\/responses|\/chat\/completions)\/?$/i.test(u.pathname),'HTTPS API baseUrl');
@@ -20,7 +20,9 @@ function load(file,env=process.env){
  requireConfig(Number.isInteger(port)&&port>=1&&port<=65535,'port');
  const host=env.VEYRA_LISTEN||'127.0.0.1';
  requireConfig(['127.0.0.1','0.0.0.0'].includes(host),'VEYRA_LISTEN');
- const config={host,port,profile:{id:'standalone',baseUrl:u.href.replace(/\/$/,''),models,transport}};
+ const consolePort=raw.consolePort??0;
+ requireConfig(Number.isInteger(consolePort)&&consolePort>=0&&consolePort<=65535&&consolePort!==port,'consolePort');
+ const config={consolePort,host,port,profile:{id:'standalone',baseUrl:u.href.replace(/\/$/,''),models,transport}};
  if(modesFile!==undefined){
   requireConfig(typeof modesFile==='string'&&modesFile,'modesFile');
   const modes=readModes(path.resolve(path.dirname(file),modesFile),models);
@@ -34,7 +36,14 @@ function telemetry(row){
   transport:row.sentVia||null,mode:row.sentVia?mode:null,fallback:row.fallback||null,remap,
   bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,totalMs:end-start};
 }
-module.exports={load,telemetry};
+function nativeSnapshot(app){
+ return app.snapshot(row=>{
+  const v=telemetry(row);
+  if(row.end===null){v.totalMs=null;v.status=null;v.mode=row.sentVia?row.mode:null}
+  return v;
+ });
+}
+module.exports={load,telemetry,nativeSnapshot};
 if(require.main===module){
  const file=process.argv[2];
  if(!file){console.error('Usage: node standalone.cjs <config.json> [--check]');process.exit(2)}
@@ -43,8 +52,13 @@ if(require.main===module){
  if(process.argv[3]==='--check'){console.error('Veyra configuration OK');process.exit(0)}
  const app=createBridge({...config,standalone:true,onFinish:row=>process.stdout.write(JSON.stringify(telemetry(row))+'\n')});
  app.server.once('listening',()=>console.error(`Veyra ready at http://${config.host}:${config.port}/v1`));
+ const viewer=config.consolePort?require('./native.cjs').native(()=>nativeSnapshot(app)):null;
+ if(viewer){
+  const host=process.env.VEYRA_VIEWER_LISTEN==='0.0.0.0'?'0.0.0.0':'127.0.0.1';
+  viewer.server.listen(config.consolePort,host,()=>console.error(`Veyra viewer: http://127.0.0.1:${config.consolePort}/`));
+ }
  app.listen(config.port);
  let closing=false;
- function stop(){if(!closing){closing=true;app.close()}}
+ function stop(){if(!closing){closing=true;viewer?.close();app.close()}}
  process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }
