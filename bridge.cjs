@@ -366,6 +366,11 @@ function createBridge(config={}){
    if(typeof m==='string'&&/^[\w./:-]{1,140}$/.test(m))row.model=!settings.standalone&&m.startsWith(provider+'/')?m.slice(provider.length+1):m;
    if(profile&&(path!=='/v1/responses'||req.method!=='POST'||!m||!models.has(m)))return error(403,'model_not_configured');
    if(settings.standalone)row.acceptedModel=m;
+   if(settings.standalone&&settings.tasks&&req.headers['x-veyra-ticket']){
+    const identity=hash([row.instance,apiBase,profile?.id,auth,req.headers['openai-project'],req.headers['openai-organization']]);
+    row.task=settings.tasks.claim(req.headers['x-veyra-ticket'],identity);
+    if(!row.task)return error(400,'invalid_task_ticket');
+   }
    const pref=preference(body,row.model,settings);
    if(profile&&!settings.standalone&&!pref.test&&pref.route==='auto')pref.route=profile.transport;
    if(pref.reject)return error(403,'test_rejected');
@@ -407,7 +412,7 @@ function createBridge(config={}){
     return await httpFallback(pref.route==='sse'?'sse':'pass');
    }
    const {stream,input,stream_options,...opts}=body;
-   const scope=hash([row.instance,apiBase,profile?.id,auth,{...opts,tool_choice:undefined},req.headers['openai-project'],req.headers['openai-organization'],req.headers.session_id,pref.test]);
+   const scope=hash([row.instance,row.task?.group,apiBase,profile?.id,auth,{...opts,tool_choice:undefined},req.headers['openai-project'],req.headers['openai-organization'],req.headers.session_id,pref.test]);
    const memo=[];let s=take(scope,input,row,memo,pool);const delta=!!s;
     const previous=delta?s.requestId:null;
    const data=delta?{...opts,input:s.nextInput,previous_response_id:s.id}:{...opts,input};

@@ -8,6 +8,8 @@ test('demo emits three machine-readable events and no private request data',asyn
  const out=execFileSync(process.execPath,[path.join(__dirname,'demo.cjs'),'--jsonl'],{timeout:10000,encoding:'utf8',stdio:['ignore','pipe','pipe']});
  assert.doesNotMatch(out,/Synthetic question|demo reply|local-fixture|msg_demo/);
  const rows=out.trim().split('\n').map(JSON.parse);
+ assert.equal(new Set(rows.map(r=>r.task.group)).size,1);
+ assert.equal(rows[2].task.parent,rows[1].task.turn);
  assert.equal(rows[1].parentId,rows[0].id);assert.equal(rows[2].parentId,null);
  assert.equal(rows[0].usage.cached,0);assert.equal(rows[1].usage.cached,320);assert.equal(rows[2].usage.input,432);
  const {counts,times}=await inspect(Readable.from([out]));

@@ -34,6 +34,7 @@ function telemetry(row){
  const {id,start,end,stage,status,reason,transport,mode,bytesIn,bytesOut,firstEventMs,reasoningMs,textMs,toolMs,remap}=row;
  return {schema:'veyra.request.v1',id,instance:row.instance,parentId:row.parentId??null,usage:row.usage??null,start,model:row.acceptedModel||null,stage,status,reason,
   transport:row.sentVia||null,mode:row.sentVia?mode:null,fallback:row.fallback||null,remap,
+  ...(row.task?{task:row.task}:{}),
   ...(row.fullReason?{fullReason:row.fullReason}:{}),
   ...(row.diffIndex!=null?{diffIndex:row.diffIndex}:{}),
   ...(row.toolBytesDelta!=null?{toolBytesDelta:row.toolBytesDelta}:{}),
@@ -53,7 +54,10 @@ if(require.main===module){
  let config;
  try{config=load(file)}catch(err){console.error(err.message.startsWith('Invalid or missing ')?err.message:'Cannot read configuration or modes JSON');process.exit(2)}
  if(process.argv[3]==='--check'){console.error('Veyra configuration OK');process.exit(0)}
- const app=createBridge({...config,standalone:true,onFinish:row=>process.stdout.write(JSON.stringify(telemetry(row))+'\n')});
+ const socket=process.env.VEYRA_TASK_SOCKET;
+ const tasks=socket?require('./tasks.cjs').registry():null;
+ const listener=socket?require('./tasks.cjs').start(socket,tasks):null;
+ const app=createBridge({...config,tasks,standalone:true,onFinish:row=>process.stdout.write(JSON.stringify(telemetry(row))+'\n')});
  app.server.once('listening',()=>console.error(`Veyra ready at http://${config.host}:${config.port}/v1`));
  const viewer=config.consolePort?require('./native.cjs').native(()=>nativeSnapshot(app)):null;
  if(viewer){
@@ -62,6 +66,6 @@ if(require.main===module){
  }
  app.listen(config.port);
  let closing=false;
- function stop(){if(!closing){closing=true;viewer?.close();app.close()}}
+ function stop(){if(!closing){closing=true;listener?.close();viewer?.close();app.close()}}
  process.on('SIGTERM',stop);process.on('SIGINT',stop);
 }

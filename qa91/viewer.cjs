@@ -19,13 +19,17 @@ async function main(){
  for(const width of [1440,390]){
   await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
   for(let i=0;i<2;i++){
-   await js(`$('lang').click();$('filter').value='fallback';$('filter').onchange();$('next').click();document.querySelector('.record').click()`);
+   await js(`$('lang').click();$('filter').value='fallback';$('filter').onchange();$('next').click();document.querySelector('#list .record').click()`);
    assert.equal(await js(`page===1&&$('details').open&&$('fields').textContent.includes('missing')&&document.documentElement.scrollWidth<=innerWidth&&$('details').scrollWidth<=$('details').clientWidth`),true);
    await js(`$('close').click()`);
   }
  }
  await js(`$('clear').click()`);assert(await js(`rows.length===0&&$('panel').hidden&&!$('fields').textContent`));assert.deepEqual(errors,[]);console.log('Offline viewer OK: 1002 records, 1 malformed, desktop/mobile, two languages, filter, paging, details, clear');
  const recent=demo.trim().split('\n').map(line=>JSON.parse(line));
+ const group=crypto.randomUUID();let parent=null;
+ for(const r of recent){const turn=crypto.randomUUID();r.task={group,turn,parent,attempt:1,orphan:false};parent=turn}
+ recent[2].fullReason='previous_response_missing';recent[2].diffIndex=2;recent[2].toolBytesDelta=-111;
+ const taskLog=recent.map(r=>JSON.stringify(r)).join('\n');
  const panel=require('../native.cjs').native(()=>({active:[{...recent[0],stage:'sent',start:Date.now()-4000,totalMs:null}],recent}));
  panel.server.listen(0,'127.0.0.1');await require('node:events').once(panel.server,'listening');
  try{
@@ -35,15 +39,18 @@ async function main(){
    await new Promise(resolve=>setTimeout(resolve,40));
   }throw Error('Live view not ready')}
   await ready();
-  await js(`$('chains').open=true`);
+  await js(`$('chains').open=true;$('tasks').open=true`);
+  assert(await js(`document.querySelectorAll('#branches button').length===3&&!$('tasks').hidden`));
+  await js(`document.querySelector('#branches button:last-child').click()`);
+  assert(await js(`$('fields').textContent.includes('-111')`));await js(`$('close').click()`);
   assert(await js(`document.querySelectorAll('#timelines button').length===2&&$('timelines').textContent.includes('38.5%')&&$('timelines').textContent.includes('(+32)')`));
   for(const width of [390,1440]){
    await call('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
    assert(await js(`document.documentElement.scrollWidth<=innerWidth&&connected`));
    await js(`$('active').firstChild.click();$('close').click();$('lang').click()`);
   }
-  await js(`read(new File([${JSON.stringify(demo)}],'offline.jsonl'))`);
-  assert(await js(`!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
+  await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
+  assert(await js(`document.querySelectorAll('#branches button').length===3&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   console.log('Native viewer OK: SSE, active and recent rows, file import, reconnect');
  }finally{panel.close()}

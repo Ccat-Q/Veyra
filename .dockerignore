@@ -6,3 +6,4 @@
 !viewer/*.js
 !viewer/*.html
 !viewer/*.css
+!tasks.cjs

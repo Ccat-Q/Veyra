@@ -7,6 +7,8 @@ const {telemetry}=require('./standalone.cjs');
 
 async function demo(){
  const rows=[],frames=[],httpBodies=[];
+ const {randomUUID}=require('node:crypto');
+ const tasks=require('./tasks.cjs').registry(),task=randomUUID(),branch=randomUUID();let parent=null;
  const answer={type:'message',role:'assistant',id:'msg_demo',content:[{type:'output_text',text:'demo reply'}]};
  const first=[{role:'user',content:'Synthetic question. '.repeat(80)}];
  const follow=[...first,answer,{role:'user',content:'Continue.'}];
@@ -26,7 +28,7 @@ async function demo(){
   }
   close(){this.readyState=3}
  }
- const bridge=createBridge({standalone:true,profile:{id:'demo',baseUrl:'https://fixture.invalid/v1',models:['demo-model'],transport:'auto'},
+ const bridge=createBridge({tasks,standalone:true,profile:{id:'demo',baseUrl:'https://fixture.invalid/v1',models:['demo-model'],transport:'auto'},
   WebSocket:FixtureSocket,fetch:async(_,init)=>{
    httpBodies.push(JSON.parse(init.body));
    return new Response(events('resp_3').map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
@@ -37,7 +39,9 @@ async function demo(){
   const url=`http://127.0.0.1:${bridge.server.address().port}/v1/responses`;
   const last=[...follow,answer,{role:'user',content:'Finish.'}];
   for(const input of [first,follow,last]){
-   const response=await fetch(url,{method:'POST',headers:{authorization:'Bearer local-fixture','content-type':'application/json'},body:JSON.stringify({model:'demo-model',stream:true,input}),signal:AbortSignal.timeout(5000)});
+   const turn=randomUUID();
+   const ticket=tasks.issue({task,branch,turn,parent,logical:randomUUID()});parent=turn;
+   const response=await fetch(url,{method:'POST',headers:{'x-veyra-ticket':ticket,authorization:'Bearer local-fixture','content-type':'application/json'},body:JSON.stringify({model:'demo-model',stream:true,input}),signal:AbortSignal.timeout(5000)});
    assert.equal(response.status,200);assert.match(await response.text(),/response.completed/);
    const row=rows.at(-1);assert.equal(response.headers.get('x-veyra-bridge-id'),row.id);
    assert.equal(response.headers.get('x-veyra-bridge-transport'),row.transport);

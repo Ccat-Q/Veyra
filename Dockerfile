@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 WORKDIR /app
-COPY bridge.cjs standalone.cjs native.cjs ./
+COPY bridge.cjs standalone.cjs native.cjs tasks.cjs ./
 COPY viewer/ ./viewer/
 ENV NODE_ENV=production VEYRA_LISTEN=0.0.0.0
 USER node
