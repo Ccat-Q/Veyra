@@ -13,13 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Check SDK types
@@ -27,6 +27,22 @@ jobs:
       - run: node --test *-test.cjs
       - run: python3 -I -B ops-test.py
       - run: python3 -B data-test.py
+      - name: Package the SDK and check the installed types and runtime
+        run: npm exec --yes --package=typescript@5.9.3 -- node packaging/sdk.cjs dist
+      - name: Exercise the installed SDK in an independent Node project
+        run: |
+          app=$(mktemp -d "$RUNNER_TEMP/veyra-consumer.XXXXXXXX")
+          cp examples/agent-consumer.mjs "$app/"
+          printf '%s\n' '{"private":true,"type":"module"}' > "$app/package.json"
+          npm install --prefix "$app" --offline --ignore-scripts --no-package-lock --no-audit --no-fund "$GITHUB_WORKSPACE/dist/veyra-0.5.0-dev.tgz"
+          NODE_PATH='' node "$app/agent-consumer.mjs"
+      - name: Generate a self-contained log viewer and simulated demo
+        run: |
+          node offline.cjs > dist/veyra-offline.html
+          node demo.cjs --jsonl > dist/demo.jsonl
+          cp LICENSE dist/LICENSE
+          cp examples/agent-consumer.mjs dist/
+          (cd dist && sha256sum veyra-offline.html demo.jsonl veyra-0.5.0-dev.tgz agent-consumer.mjs LICENSE > SHA256SUMS)
       - name: Build standalone bridge
         run: docker build --tag veyra:local .
       - name: Check opt-in SQLite store in the image
@@ -44,6 +60,7 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
           const base = 'http://127.0.0.1:19085';
           for (const path of ['/', '/viewer.js', '/chains.js', '/health.js', '/handoff.js', '/receive.js', '/log.js', '/viewer.css', '/style.css', '/shell.js', '/manifest.webmanifest', '/icon-180.png', '/icon-192.png', '/icon-512.png']) {
             const r = await fetch(base + path, {signal: AbortSignal.timeout(5000)});
@@ -59,6 +76,17 @@ jobs:
               assert.equal(manifest.scope, '/');
             } else assert.ok((await r.arrayBuffer()).byteLength > 0, path);
           }
+          for (const path of ['/offline', '/veyra-offline.html']) {
+            const r = await fetch(base + path, {signal: AbortSignal.timeout(5000)});
+            assert.equal(r.status, 200);
+            assert.match(r.headers.get('content-security-policy'), /connect-src 'none'/);
+            const html = await r.text();
+            if (path === '/offline') assert.match(html, /<html data-offline="native"/);
+            else {
+              assert.match(r.headers.get('content-disposition'), /^attachment/);
+              assert.equal(html, readFileSync('dist/veyra-offline.html', 'utf8'));
+            }
+          }
           const stream = await fetch(base + '/events', {signal: AbortSignal.timeout(5000)});
           assert.equal(stream.status, 200);
           let text = '';
@@ -68,13 +96,27 @@ jobs:
           }
           assert.deepEqual(JSON.parse(text.split('data: ')[1].split('\n')[0]), {active: [], recent: []});
           JS
+      - name: Upload offline HTML, sample log and SDK preview
+        uses: actions/upload-artifact@v6
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          name: veyra-tools-${{ github.sha }}
+          path: |
+            dist/veyra-offline.html
+            dist/demo.jsonl
+            dist/veyra-0.5.0-dev.tgz
+            dist/agent-consumer.mjs
+            dist/LICENSE
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
       - name: Export verified image
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           docker tag veyra:local "veyra:${GITHUB_SHA}"
           docker save "veyra:${GITHUB_SHA}" | gzip -1 > veyra-linux-amd64.tar.gz
           sha256sum veyra-linux-amd64.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           name: veyra-linux-amd64-${{ github.sha }}

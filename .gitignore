@@ -16,3 +16,8 @@ __pycache__/
 *.pyc
 qa91/results/
 /layout-*.png
+
+/dist/
+/veyra-offline.html
+/veyra-*.tgz
+/node_modules/

@@ -15,6 +15,12 @@
 
 *本地演示的真实浏览器截图。上游为模拟服务，耗时不代表线上性能。*
 
+## 直接打开离线日志
+
+**已有控制台**：从 Native 或 Magpie 侧栏选择「离线日志」，拖入 JSONL。查看结束后点「返回 Native」或「返回 Magpie」。
+
+**没有服务器**：从侧栏点「下载离线版」，或在 [main 的成功构建](https://github.com/Ccat-Q/Veyra/actions/workflows/ci.yml?query=branch%3Amain+is%3Asuccess) 中下载 `veyra-tools-…`。解压后用 Chrome 打开 `veyra-offline.html`，拖入附带的 `demo.jsonl`。这台电脑不需要安装 Node.js。真实日志由你自己选择，不会被打进查看器或上传。
+
 ## 本地演示
 
 有 **Node.js 24** 就能运行。不需要 API Key、Magpie 或 `npm install`。
@@ -25,7 +31,7 @@ cd Veyra
 node demo.cjs --jsonl > demo.jsonl
 ```
 
-用 Chrome 打开本地仓库中的 `viewer/index.html`，拖入 `demo.jsonl`。也可以直接在终端运行 `node demo.cjs --jsonl | node inspect.cjs`。
+用 Chrome 打开本地仓库中的 `viewer/index.html`，拖入 `demo.jsonl`。需要单独携带时运行 `node offline.cjs > veyra-offline.html`。也可以直接在终端运行 `node demo.cjs --jsonl | node inspect.cjs`。
 
 | 同一任务的三轮请求 | 实际传输 | 如何判断 |
 | :--- | :--- | :--- |
@@ -45,9 +51,20 @@ node demo.cjs --embedded  # 在 Agent 进程内运行，不监听端口
 node demo.cjs --checkpoint > demo-handoff.json  # 生成可在控制台审阅的交接包
 ```
 
-三个示例都使用同一组模拟请求。已有独立桥时用 `createVeyra`，需要在 Agent 进程内直接连接上游时用 `createEmbeddedVeyra`。后者支持本地任务登记、读取最近记录和关闭连接池。当前提供源码预览，尚未发布 npm 包。
+三个示例都使用同一组模拟请求。已有独立桥时用 `createVeyra`，需要在 Agent 进程内直接连接上游时用 `createEmbeddedVeyra`。后者支持本地任务登记、读取最近记录和关闭连接池。当前提供源码和本地安装包预览，尚未发布到 npm。
 
 [接入示例与终态处理](docs/sdk.md) · [任务、分支和重试](docs/sdk.md#任务分支和重试) · [查看控制台版本](docs/console.md#关于与版本)
+
+### 在空项目中试用 SDK
+
+解压 `veyra-tools-…` 后，在解压目录执行以下命令。SDK 是本地预览包，尚未发布到 npm；请使用明确的本地路径。示例模拟上游和工具结果，不需要供应商密钥。
+
+```sh
+npm install --offline --ignore-scripts --no-audit --no-fund ./veyra-0.5.0-dev.tgz
+node agent-consumer.mjs
+```
+
+只连接现有桥时，从 `veyra/client` 导入 `createVeyra`。要在 Agent 进程内运行引擎，从 `veyra/embedded` 导入 `createEmbeddedVeyra`。两个入口均提供 TypeScript 声明。[查看示例源码](examples/agent-consumer.mjs)
 
 ## 接入自己的客户端
 
@@ -67,7 +84,7 @@ Agent 或已有网关  →  Veyra  →  上游 Responses API
 
 Veyra 负责传输选择、续传校验和诊断。鉴权、协议转换、租户管理和计费结算留给现有系统。独立桥与控制台均建议只绑定回环地址。
 
-## 一套控制台，三个入口
+## 一套控制台，三种数据来源
 
 | 你想做什么 | 从哪里开始 | 权限边界 |
 | :--- | :--- | :--- |

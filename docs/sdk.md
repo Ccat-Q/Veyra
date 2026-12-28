@@ -2,6 +2,20 @@
 
 Node.js 24 可以直接运行仓库里的 `.mts` 源文件，不需转译或安装运行依赖。已有常驻独立桥用 `createVeyra`，希望在 Agent 进程内直接访问上游用 `createEmbeddedVeyra`。两者复用传输决策和事件解码，实例之间不共享运行状态。
 
+## 从 Actions 下载开发包
+
+从 [CI 成功运行记录](https://github.com/Ccat-Q/Veyra/actions/workflows/ci.yml) 的 Artifacts 选择 `veyra-tools-<提交 SHA>`，解压到空目录。在该目录用 Node.js 24 执行：
+
+```sh
+sha256sum -c SHA256SUMS
+npm install --offline --ignore-scripts --no-audit --no-fund ./veyra-0.5.0-dev.tgz
+node agent-consumer.mjs
+```
+
+这是本地安装的 ESM 开发包，不是 npm 注册表发布。不要省略 `./` 改从注册表下载。示例在当前进程模拟两轮 SSE 和只读工具结果，核对父轮次与交接审阅标记，无需密钥或网关。示例不会执行上游指定的任意工具。它验证的是独立应用能否安装和调用 SDK，不等同于第二个真实 Agent 验收。
+
+包入口 `veyra/client` 只加载轻量桥客户端，`veyra/embedded` 用于进程内调用，`veyra` 同时导出两种构造函数。下文的相对路径适用于源码项目；安装包用户应改用上述包入口。工作流也会在仓库外安装归档，检查声明、取消和模拟 WS 增量及回退。
+
 ## 先运行本地演示
 
 ```sh
