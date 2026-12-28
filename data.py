@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Local Veyra telemetry: the only writer is this process's private SQLite file."""
+import gzip, zlib, sys, heapq
+from importlib.util import spec_from_file_location, module_from_spec
 import pwd, socket, struct, collections, datetime as dt, hashlib, json, math, os, pathlib, re, socketserver, sqlite3, stat, threading, time, uuid
 from pathlib import Path
+
+_health_spec=spec_from_file_location('usage_health',Path(__file__).resolve().with_name('usage_health.py'))
+_health=module_from_spec(_health_spec)
+_health_spec.loader.exec_module(_health)
 
 PROVIDER = os.getenv('VEYRA_PROVIDER') or 'ovone'
 
@@ -87,6 +93,7 @@ class Store:
         self.root=Path(root);self.lock=threading.RLock();self.db=sqlite3.connect(db,check_same_thread=False)
         self.db.row_factory=sqlite3.Row
         self.db.executescript('''PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS segments(name TEXT PRIMARY KEY,signature TEXT);
         CREATE TABLE IF NOT EXISTS cursor(dev,ino,pos,anchor,skip);
         CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,t INTEGER,model TEXT,archive TEXT,route INTEGER,rid TEXT,bid TEXT,retry INTEGER,payload TEXT);
         CREATE TABLE IF NOT EXISTS bridge(id TEXT PRIMARY KEY,t INTEGER,model TEXT,rid TEXT,payload TEXT);
@@ -96,7 +103,7 @@ class Store:
         CREATE INDEX IF NOT EXISTS br ON bridge(rid);
         CREATE INDEX IF NOT EXISTS ub ON usage(bid);
         CREATE INDEX IF NOT EXISTS retryix ON usage(retry) WHERE retry>0;
-        ''');self.clean=0
+        ''');self.clean=0;self.stale=False;self.next_scan=0;self.segment_error=False
     def archive(self,path,route,body=False):
         if not path or not ARCH.fullmatch(path):return None
         day,name=path.split('/');fd=os.open(self.root/'request-archive',os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -148,16 +155,59 @@ class Store:
         for k,f in [('ttftMs','ttft_ms'),('maskMs','masking_ms'),('input','in'),('output','out'),('cache','cache_read'),('textMs','first_text_ms'),('reasoningMs','first_reasoning_ms')]:data[k]=number(x.get(f))
         if ep=='/v1/chat/completions':data['transport']='chat'
         self.db.execute('INSERT OR IGNORE INTO usage VALUES(?,?,?,?,?,?,?,?,?)',(ident,start,m,arc,route,rid(x.get('response_id')),None,1 if arc else 0,dump(data)))
+    def insert_line(self,line,cut):
+        if b'gpt-6.' not in line:return
+        try:self.insert(json.loads(line),cut)
+        except (ValueError,TypeError,KeyError,AttributeError,OverflowError,RecursionError):pass
+    def recover(self,cut):
+        if time.monotonic()<self.next_scan:return
+        self.next_scan=time.monotonic()+30
+        try:directory=os.open(self.root/'usage-archive',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        except FileNotFoundError:self.segment_error=False;return
+        except OSError:self.segment_error=True;return
+        try:
+            self.segment_error=False
+            try:names=os.listdir(directory)
+            except OSError:self.segment_error=True;return
+            for name in sorted(names,reverse=True):
+                if not re.fullmatch(r'usage-[0-9]{1,16}\.jsonl\.gz',name):continue
+                try:
+                    with os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory),'rb') as f:
+                        st=os.fstat(f.fileno())
+                        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1:
+                            self.segment_error=True;continue
+                        if st.st_mtime*1000<cut:continue
+                        sig=str((st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns))
+                        if self.db.execute('SELECT 1 FROM segments WHERE name=? AND signature=?',(name,sig)).fetchone():continue
+                        self.db.execute('SAVEPOINT backfill')
+                        try:
+                            with gzip.GzipFile(fileobj=f) as stream:
+                                skip=False
+                                while True:
+                                    line=stream.readline(MAX_LINE+1)
+                                    if not line:break
+                                    if stream.tell()>256*1024*1024:raise ValueError('segment limit')
+                                    complete=line.endswith(b'\n')
+                                    if complete and not skip and len(line)<=MAX_LINE:self.insert_line(line,cut)
+                                    skip=not complete
+                            self.db.execute('INSERT OR REPLACE INTO segments VALUES(?,?)',(name,sig))
+                        except Exception:
+                            self.db.execute('ROLLBACK TO backfill');raise
+                        finally:self.db.execute('RELEASE backfill')
+                        self.next_scan=0;break
+                except (OSError,EOFError,zlib.error,ValueError):self.segment_error=True
+        finally:os.close(directory)
     def ingest(self):
         with self.lock,self.db:
             cut=now()-30*DAY
             if self.clean<cut:
                 for t in ['usage','bridge']:self.db.execute('DELETE FROM '+t+' WHERE t<?',(cut,))
                 self.clean=cut+60000
+            self.recover(cut)
             try:f=open(self.root/'usage.jsonl','rb')
             except FileNotFoundError:return
             with f:
-                st=os.fstat(f.fileno());cursor=self.db.execute('SELECT * FROM cursor').fetchone();pos=skip=0
+                st=os.fstat(f.fileno());self.stale=st.st_nlink==0;cursor=self.db.execute('SELECT * FROM cursor').fetchone();pos=skip=0
                 def anchor(n):
                     f.seek(max(0,n-128));return hashlib.sha256(f.read(min(128,n))).digest()
                 if cursor and (cursor['dev'],cursor['ino'])==(st.st_dev,st.st_ino) and cursor['pos']<=st.st_size and anchor(cursor['pos'])==cursor['anchor']:pos=cursor['pos'];skip=cursor['skip']
@@ -170,9 +220,7 @@ class Store:
                         skip=1;pos=f.tell();continue
                     pos=f.tell()
                     if skip:skip=0;continue
-                    if b'gpt-6.' not in line:continue
-                    try:self.insert(json.loads(line),cut)
-                    except (ValueError,KeyError,TypeError,AttributeError,OverflowError,RecursionError):continue
+                    self.insert_line(line,cut)
                 self.db.execute('DELETE FROM cursor');self.db.execute('INSERT INTO cursor VALUES(?,?,?,?,?)',(st.st_dev,st.st_ino,pos,anchor(pos),skip))
             for r in self.db.execute('SELECT id,archive,route,retry FROM usage WHERE retry>0 ORDER BY t DESC LIMIT 300').fetchall():
                 n=0;bid=None
@@ -188,6 +236,7 @@ class Store:
                 if not bid or m not in MODELS or not t:raise Bad(400,'记录无效')
                 if not now()-30*DAY<=t<=now()+60000:continue
                 b=dict(id=bid,start=t,model=m,instance=uid(x.get('instance')),remap=x.get('remap') is True,test=x.get('test') is True,archive=False)
+                if x.get('mode')=='delta' and uid(x.get('parentId')):b['parentId']=uid(x['parentId'])
                 for k in ('end','status','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs'):b[k]=number(x.get(k))
                 for k,values in [('mode',['full','delta']),('transport',['chat','ws','sse'])]:
                     if x.get(k) in values:b[k]=x[k]
@@ -219,7 +268,7 @@ class Store:
             v=json.loads(r['payload'])
             if r['matched']:
                 b=json.loads(r['matched']);v['test']|=b['test'];v['id']=b['id']
-                for k in ['instance','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason','fullReason','diffKind','diffIndex','toolBytesDelta']:
+                for k in ['instance','parentId','mode','transport','remap','bytesIn','bytesOut','firstEventMs','reasoningMs','textMs','toolMs','reason','fullReason','diffKind','diffIndex','toolBytesDelta']:
                     if b.get(k) is not None:v[k]=b[k]
                 if b.get('stage') and v['stage']=='completed':v['stage']=b['stage']
             yield v,r
@@ -241,20 +290,32 @@ class Store:
         mins=x.get('minutes',30)
         if type(mins)!=int or not 15<=mins<=43200:raise Bad(400,'时间范围无效')
         cut=now()-mins*60000
-        with self.lock:items=[v for v,_ in self.merged(cut)]
-        items.sort(key=lambda v:v['start'],reverse=True);rows=[v for v in items if not v.get('test')]
-        def ok(v):return 200<=(v.get('status') or 0)<300 and v.get('stage') not in ('failed','cancelled','aborted')
-        def p(values,q):
-            a=sorted(v['ttftMs'] for v in values if ok(v) and v.get('ttftMs') is not None);return a[math.ceil(len(a)*q)-1] if a else None
-        groups=collections.defaultdict(list);span=max(1,math.ceil(mins/60))*60000
-        for v in rows:groups[v['start']//span*span].append(v)
-        series=[dict(time=t,total=len(a),failed=sum(not ok(v) for v in a),p50=p(a,.5)) for t,a in sorted(groups.items())]
-        stats=dict(total=len(rows),success=sum(map(ok,rows)),p50=p(rows,.5),p90=p(rows,.9),series=series)
-        for k in ('full','delta'):stats[k]=sum(v.get('mode')==k and v.get('transport')=='ws' for v in rows)
-        for k in ('bytesIn','bytesOut'):stats[k]=sum(v.get(k) or 0 for v in rows)
+        with self.lock:return self.window(cut,mins)
+
+    def window(self,cut,mins):
+        def keep(heap,limit,entry):
+            if len(heap)<limit:heapq.heappush(heap,entry)
+            elif entry[:2]>heap[0][:2]:heapq.heapreplace(heap,entry)
+        def percentile(values,q):
+            return values[math.ceil(len(values)*q)-1] if values else None
+        recent=[];health=[];latencies=[]
+        groups=collections.defaultdict(lambda:[0,0,[]]);span=max(1,math.ceil(mins/60))*60000
         costs=collections.defaultdict(lambda:[0,0,0,0])
-        for v in rows:
-            if not ok(v) or v.get('stage')!='completed':continue
+        stats=dict(total=0,success=0,full=0,delta=0,bytesIn=0,bytesOut=0)
+        keys=('id','instance','model','caller','stage','status','start','mode','input','cache','parentId','fullReason','toolBytesDelta')
+        for index,(v,_) in enumerate(self.merged(cut)):
+            entry=(v['start'],-index,v)
+            keep(recent,500,entry)
+            if v.get('test'):continue
+            keep(health,_health.MAX_ROWS+1,(entry[0],entry[1],{k:v[k] for k in keys if k in v}))
+            ok=200<=(v.get('status') or 0)<300 and v.get('stage') not in ('failed','cancelled','aborted')
+            stats['total']+=1;stats['success']+=int(ok)
+            if v.get('mode') in ('full','delta') and v.get('transport')=='ws':stats[v['mode']]+=1
+            for field in ('bytesIn','bytesOut'):stats[field]+=v.get(field) or 0
+            group=groups[v['start']//span*span];group[0]+=1;group[1]+=int(not ok)
+            if ok and v.get('ttftMs') is not None:
+                latencies.append(v['ttftMs']);group[2].append(v['ttftMs'])
+            if not ok or v.get('stage')!='completed':continue
             i,h=v.get('input'),v.get('cache')
             if i is None or h is None or not i+h:continue
             key=tuple(v.get(k) or '' for k in ('caller','model','transport','mode','fullReason'))
@@ -266,7 +327,12 @@ class Store:
             input=i,cache=h,zeroHits=z,hitRate=h/(i+h))
             for (c,m,t,mode,r),(n,i,h,z) in sorted(costs.items(),key=lambda pair:-pair[1][1])[:100]]
         stats['cacheGroupCount']=len(costs)
-        return dict(rows=items[:500],stats=stats)
+        latencies.sort()
+        stats.update(p50=percentile(latencies,.5),p90=percentile(latencies,.9),
+            series=[dict(time=t,total=n,failed=f,p50=percentile(sorted(a),.5)) for t,(n,f,a) in sorted(groups.items())])
+        stats['usageHealth']=_health.summarize(v for _,_,v in sorted(health,reverse=True))
+        stats['ingestion']=dict(staleMount=self.stale,archiveError=self.segment_error)
+        return dict(rows=[v for _,_,v in sorted(recent,reverse=True)],stats=stats)
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
@@ -294,16 +360,22 @@ class Server(socketserver.ThreadingUnixStreamServer):
 def main():
     if os.geteuid()==0:raise SystemExit('Run under restricted service UID')
     os.umask(0o077);db=Store();db.ingest()
-    def follow():
-        while True:
-            time.sleep(2)
-            try:db.ingest()
+    rebind=threading.Event()
+    def follow(srv):
+        while not rebind.wait(2):
+            try:
+                db.ingest()
+                if db.stale and os.getenv('VEYRA_REBIND_ON_UNLINK')=='1':
+                    print('usage mount unlinked; reopening service namespace',file=sys.stderr,flush=True)
+                    rebind.set();srv.shutdown();return
             except Exception:print('ingestion failed',flush=True)
-    threading.Thread(target=follow,daemon=True).start()
     if os.path.lexists(SOCK):
         st=os.lstat(SOCK)
         if st.st_uid!=os.geteuid() or not stat.S_ISSOCK(st.st_mode):raise RuntimeError('unsafe socket path')
         os.unlink(SOCK)
     with Server(SOCK,Handler) as srv:
-        os.chmod(SOCK,0o660);srv.store=db;srv.serve_forever()
+        os.chmod(SOCK,0o660);srv.store=db
+        threading.Thread(target=follow,args=(srv,),daemon=True).start()
+        srv.serve_forever()
+    if rebind.is_set():raise SystemExit(75)
 if __name__=='__main__':main()

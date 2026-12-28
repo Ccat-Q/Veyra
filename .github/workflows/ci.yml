@@ -27,6 +27,7 @@ jobs:
       - run: node --test *-test.cjs
       - run: python3 -I -B ops-test.py
       - run: python3 -B data-test.py
+      - run: python3 -B usage_health_test.py
       - name: Package the SDK and check the installed types and runtime
         run: npm exec --yes --package=typescript@5.9.3 -- node packaging/sdk.cjs dist
       - name: Exercise the installed SDK in an independent Node project

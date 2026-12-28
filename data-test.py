@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Isolated stdlib tests. Never opens the production database or journal."""
-import datetime as dt, json, os, socket, tempfile, threading, unittest, uuid
+import gzip, datetime as dt, json, os, socket, tempfile, threading, unittest, uuid
 from pathlib import Path
 import data
 
@@ -56,6 +56,64 @@ class Cases(unittest.TestCase):
         self.assertIn('chain_closed',[g['fullReason'] for g in view['stats']['cacheGroups']])
         row=next(v for v,_ in self.s.merged(0) if v.get('diffIndex')==3)
         self.assertEqual((row['toolBytesDelta'],row['diffKind']),(-111,'tool_result'))
+    def test_detached_mount_and_reopen(self):
+        from unittest.mock import patch
+        self.log.write_text(self.line(1))
+        with self.log.open('rb') as old:
+            self.log.unlink();self.log.write_text(self.line(2))
+            with patch.object(data,'open',return_value=os.fdopen(os.dup(old.fileno()),'rb'),create=True):
+                self.s.ingest()
+            self.assertTrue(self.s.stale)
+        self.s.ingest();self.assertFalse(self.s.stale)
+        self.assertEqual(len(self.state()['rows']),2)
+        reopened=data.Store(self.path,self.path/'db');self.addCleanup(reopened.db.close)
+        reopened.ingest();self.assertEqual(reopened.db.execute('SELECT count(*) FROM usage').fetchone()[0],2)
+    def test_rotate_backfill(self):
+        folder=self.path/'usage-archive';folder.mkdir()
+        self.log.write_text(self.line(1));self.s.ingest()
+        with self.log.open('rb') as old:
+            self.log.unlink();self.log.write_text(self.line(3))
+            self.assertEqual(os.fstat(old.fileno()).st_nlink,0)
+        segment=folder/'usage-000001.jsonl.gz'
+        gz=gzip.compress((self.line(1)+self.line(2)).encode())
+        segment.write_bytes(gz[:-4]);self.s.next_scan=0;self.s.ingest()
+        self.assertTrue(self.s.segment_error);self.assertEqual(len(self.state()['rows']),2)
+        segment.write_bytes(gz);self.s.next_scan=0;self.s.ingest()
+        self.assertFalse(self.s.segment_error);self.assertEqual(len(self.state()['rows']),3)
+        self.s.next_scan=0;self.s.ingest();self.assertEqual(len(self.state()['rows']),3)
+        self.assertEqual(self.s.db.execute('select count(*) from segments').fetchone()[0],1)
+    def test_unreadable_archive_does_not_block_active_usage(self):
+        from unittest.mock import patch
+        folder=self.path/'usage-archive';folder.mkdir()
+        self.log.write_text(self.line(1))
+        with patch.object(data.os,'listdir',side_effect=PermissionError):self.s.ingest()
+        self.assertTrue(self.state()['stats']['ingestion']['archiveError'])
+        self.assertEqual(len(self.state()['rows']),1)
+        self.s.next_scan=0;self.s.ingest()
+        self.assertFalse(self.state()['stats']['ingestion']['archiveError'])
+    def test_hardlinked_segment_not_imported(self):
+        folder=self.path/'usage-archive';folder.mkdir();target=self.path/'other'
+        target.write_bytes(gzip.compress(self.line(2).encode()))
+        os.link(target,folder/'usage-000001.jsonl.gz')
+        self.log.write_text(self.line(1));self.s.ingest()
+        self.assertTrue(self.s.segment_error);self.assertEqual(len(self.state()['rows']),1)
+    def test_health_window_does_not_truncate_overall_stats(self):
+        from unittest.mock import patch
+        rows=[dict(start=1000+i,id=str(i),status=200,stage='completed',mode='delta',transport='ws',
+                   ttftMs=i,bytesIn=2,bytesOut=1,input=40000,cache=0 if i>=503 else 10000) for i in range(505)]
+        rows.append(dict(rows[-1],test=True,start=2000,id='probe'))
+        with patch.object(self.s,'merged',return_value=((r,None) for r in rows)),patch.object(data._health,'MAX_ROWS',2):
+            result=self.state()
+        stats=result['stats'];health=stats['usageHealth']
+        self.assertEqual((stats['total'],stats['delta'],stats['bytesIn'],stats['p50'],stats['p90']),(505,505,1010,252,454))
+        self.assertEqual((health['truncated'],health['lowCache']['requests']),(True,2))
+        self.assertEqual((len(result['rows']),result['rows'][0]['id']),(500,'probe'))
+    def test_rotation_link_rejected(self):
+        folder=self.path/'usage-archive';folder.mkdir();target=self.path/'elsewhere'
+        target.write_bytes(gzip.compress(self.line(2).encode()))
+        (folder/'usage-000002.jsonl.gz').symlink_to(target)
+        self.log.write_text(self.line());self.s.ingest()
+        self.assertTrue(self.s.segment_error);self.assertEqual(len(self.state()['rows']),1)
     def test_permissions(self):
         x=self.bridge(transport='sse',mode='full');self.sync(x);self.assertEqual(self.state()['stats']['full'],0)
         arc=self.fixture(x['id']);a=json.loads(arc.read_text());del a['call']['masked'];arc.write_text(json.dumps(a));self.log.write_text(self.line());self.s.ingest()
