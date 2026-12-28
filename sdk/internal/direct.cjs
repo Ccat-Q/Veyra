@@ -33,8 +33,11 @@ function direct(profile,fixtures={}){
     pending.delete(output);
     reject(Error('Stream closed before headers'));
    });
-   let confirm;
-   output.onTerminal=fn=>{confirm=fn};
+   output.streamOnly=true;
+   output.rejectStream=status=>{
+    reject(Error(status===200?'Invalid Veyra stream':'Veyra HTTP '+status));
+    output.destroy();
+   };
    const headers=new Headers();
    output.setHeader=(key,value)=>{
     headers.set(key,value);
@@ -43,14 +46,10 @@ function direct(profile,fixtures={}){
    output.writeHead=(status,fields)=>{
     output.headersSent=true;
     for(const [k,v] of Object.entries(fields))headers.set(k,v);
-    if(status!==200){
-     reject(Error('Veyra HTTP '+status));
-     output.destroy();
-    }else{
+    if(status!==200)output.rejectStream(status);
+    else{
      const body=Readable.toWeb(output,{strategy:{highWaterMark:65536,size:chunk=>chunk.byteLength}});
-     const response=new Response(body,{status,headers});
-     response.confirmTerminal=event=>confirm?.(event);
-     resolve(response);
+     resolve(new Response(body,{status,headers}));
     }
     return output;
    };

@@ -236,7 +236,6 @@ const fs = require('node:fs');
 const {randomUUID, timingSafeEqual, createHmac} = require('node:crypto');
 const {Transform} = require('node:stream');
 const {pipeline} = require('node:stream/promises');
-const {StringDecoder} = require('node:string_decoder');
 const MAX_BODY = 32 * 1024 * 1024;
 const MODES = '/var/lib/veyra-ops/modes.json';
 const terminal = new Set(['response.completed','response.failed','response.incomplete','error']);
@@ -305,21 +304,41 @@ function controlState(now = Date.now,onFinish) {
  return {register,handle,snapshot,get draining(){return draining},drain(){draining=true}};
 }
 
-// Parse only timing and numeric usage metadata. Forward the wire bytes untouched; skip oversized lines.
+// Observe complete events without changing the bytes delivered to the client.
 function observeSSE(record,markTerminal){
- const decoder=new StringDecoder('utf8');let buf='',skip=false;
- function line(v){
-  if(!v.startsWith('data:'))return;
-  try{const x=JSON.parse(v.slice(5));if(!x?.type)return;
-   record.event(x);if(terminal.has(x.type))markTerminal(x.type);
-  }catch{} // Not JSON, or [DONE]. Never copy raw content into state.
+ const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
+ const data=[];
+ let first=true,afterCR=false,done=false,size=0,length=0,line=Buffer.alloc(1024);
+ function field(){
+  let text=decoder.decode(line.subarray(0,length));
+  length=0;
+  if(first)text=text.replace(/^\uFEFF/,'');
+  first=false;
+  if(text===''){
+   size=0;
+   if(!data.length)return;
+   const event=JSON.parse(data.join('\n'));
+   data.length=0;
+   if(typeof event?.type!=='string'||!event.type.trim())throw Error('Invalid event');
+   record.event(event);
+   if(terminal.has(event.type)){done=true;markTerminal(event.type)}
+  }else if(text==='data')data.push('');
+  else if(text.startsWith('data:'))data.push(text.slice(text[5]===' '?6:5));
  }
  return new Transform({transform(chunk,enc,cb){
-  const lines=(buf+decoder.write(chunk)).split('\n');buf=lines.pop();
-  for(const v of lines){if(!skip)line(v);skip=false}
-  if(buf.length>1048576){buf='';skip=true}
+  try{
+   for(const byte of chunk){
+    if(done)break;
+    if(afterCR&&byte===10){afterCR=false;continue}
+    afterCR=byte===13;
+    if(++size>4*1024*1024)throw Error('Oversized event');
+    if(afterCR||byte===10){field();continue}
+    if(length===line.length){const next=Buffer.alloc(length*2);line.copy(next);line=next}
+    line[length++]=byte;
+   }
+  }catch{done=true;markTerminal('invalid_stream')}
   cb(null,chunk);
- },flush(cb){if(!skip)line(buf+decoder.end());cb()}});
+ },flush(cb){if(!done)markTerminal('incomplete_stream');cb()}});
 }
 function preference(body, model, config){
  if(config.standalone)return {route:config.modeFor?.(model)??config.profile.transport,test:false};
@@ -399,19 +418,27 @@ function createEngine(config={}){
     const up=await pending;
     if(ac.signal.aborted)return;
     const h={};for(const [k,v] of up.headers)if(!['connection','transfer-encoding','content-encoding','content-length','set-cookie','keep-alive','x-veyra-bridge-id','x-veyra-bridge-transport'].includes(k))h[k]=v;
-    if(settings.standalone)h['x-veyra-bridge-transport']=/text\/event-stream/i.test(up.headers.get('content-type')||'')?'sse':'http';
-     res.writeHead(up.status,h);row.status=up.status;
+    const sse=up.headers.get('content-type')?.split(';')[0].trim().toLowerCase()==='text/event-stream';
+    if(settings.standalone)h['x-veyra-bridge-transport']=sse?'sse':'http';
+    if(res.streamOnly&&(up.status!==200||!sse||!up.body)){
+     finish('failed',up.status,up.status!==200?'upstream_http':'invalid_stream');
+     void up.body?.cancel().catch(()=>{});
+     return res.rejectStream(up.status);
+    }
+    res.writeHead(up.status,h);row.status=up.status;
     if(!settings.standalone&&(models.has(m)||pref.test))console.log('http',row.model,reason,up.status,...(settings.ctl?['sse',id]:[]));
-    let last='';const sse=/text\/event-stream/i.test(up.headers.get('content-type')||'');
+    let last='';
     if(up.body){const source=Readable.fromWeb(up.body);source.on('error',()=>finish('failed',502,'upstream_stream'));
      if(sse)row.sentVia='sse';
      if(sse){
-      res.onTerminal?.(event=>{
-       record.event(event);
-       const ok=up.ok&&event.type==='response.completed';
-       finish(ok?'completed':'failed',up.status,ok?reason:event.type);
-      });
-      await pipeline(source,observeSSE(record,k=>{last=k}),res);
+      await pipeline(source,observeSSE(record,k=>{
+       if(path!=='/v1/responses'&&(k==='invalid_stream'||k==='incomplete_stream'))return;
+       last=k;
+       if(res.streamOnly){
+        const ok=k==='response.completed';
+        finish(ok?'completed':'failed',up.status,ok?reason:k);
+       }
+      }),res);
      }
      else await pipeline(source,res);
     }else res.end();
