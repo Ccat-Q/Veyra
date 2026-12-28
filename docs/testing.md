@@ -8,6 +8,7 @@
 node --test *-test.cjs
 python3 -I -B ops-test.py
 python3 -B data-test.py
+python3 -B usage_health_test.py
 ```
 
 桥测试使用本机临时端口和模拟上游；运维测试使用临时配置与模拟服务；数据测试构造合成归档，检查脱敏、关联与权限。可在命令前设置 `VEYRA_PROVIDER=sample` 检查非默认供应商 ID。
@@ -37,3 +38,5 @@ systemd-run --quiet --wait --pipe -p PrivateNetwork=yes -p PrivateTmp=yes \
 ```
 
 同一 Chrome 环境检查 `file://` 和 Native，包括语言、主题、移动抽屉、分支导航、差异类型、分页、SSE 切换和交接文件下载回读。要重建 README 截图，在 `/usr/bin/node` 前加 `-p ReadWritePaths="$PWD/docs/images" --setenv=VEYRA_SHOT="$PWD/docs/images/transport.png"`。只使用合成数据。`native-test.cjs` 另检查两端共享资源、未授权请求、CSP 和清单作用域。
+
+独立 Codex CLI 的三种隔离验证见[接入验收](acceptance.md#c-真实-codex-客户端与模拟上游)。
