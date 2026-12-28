@@ -292,3 +292,12 @@ body:is([data-page=home],[data-page=live],[data-page=history],[data-page=audit])
 #aboutButton:hover,#aboutDialog #aboutClose:hover{background:var(--hover);text-decoration:underline}
 #aboutButton:active,#aboutDialog #aboutClose:active{background:var(--active)}
 #aboutButton:focus-visible,#aboutClose:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+
+#logTools{border-top:1px solid var(--line);padding:6px 0;margin:12px 0 4px}
+#logTools a{color:var(--soft);display:flex;align-items:center;gap:10px;min-height:44px;padding:0 9px;font-size:13px;border-radius:6px;text-decoration:none}
+#logTools a:hover{background:var(--hover);color:var(--ink)}
+#logTools a:active{background:var(--active)}
+#logTools a:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+#logTools svg{flex:none}
+#logDownload small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
+#logTools a[hidden]{display:none}

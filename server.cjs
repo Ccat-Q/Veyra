@@ -43,6 +43,7 @@ async function serve(req,res){
  }
  const cookie=adapter.session(req.headers.cookie);
  if(!await auth(cookie)){if(!api)return res.writeHead(401,{'content-type':'text/html; charset=utf-8'}).end('<meta name="viewport" content="width=device-width"><h2>请先登录 Magpie 管理站</h2><a href="/">登录后返回 Veyra 运维台</a>');invalid('请登录 Magpie',401)}
+ if(req.method==='GET'&&!api&&require('./offline.cjs').serveOffline(route,res,'magpie'))return;
  if(api)adapter.requireAccess(op);
  const csrf=crypto.createHmac('sha256',secret).update(cookie).digest('hex');
  if(req.method==='GET'){

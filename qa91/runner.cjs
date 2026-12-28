@@ -8,7 +8,9 @@ for(const [dir,names] of Object.entries({public:['index.html','app.js'],console:
 }
 const hashes=Object.fromEntries(Object.entries(files).map(([k,v])=>[k,crypto.createHash('sha256').update(v).digest('hex')]));
 files['index.html']=files['index.html'].replace('<head>','<head><script src="./qa.js"></script>');files['qa.js']=fs.readFileSync(path.join(__dirname,'qa.js'),'utf8');
-const server=http.createServer((req,res)=>{let n=req.url.split('?')[0].replace(/^\/veyra\//,'')||'index.html';if(req.method!=='GET'||!Object.hasOwn(files,n)){res.writeHead(404).end();return}res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css',png:'image/png',webmanifest:'application/manifest+json'}[n.split('.').pop()])+';charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"});res.end(files[n])});
+const server=http.createServer((req,res)=>{
+ if(req.url==='/veyra/offline'&&require('../offline.cjs').serveOffline('offline',res,'magpie'))return;
+ let n=req.url.split('?')[0].replace(/^\/veyra\//,'')||'index.html';if(req.method!=='GET'||!Object.hasOwn(files,n)){res.writeHead(404).end();return}res.writeHead(200,{'Content-Type':({'js':'text/javascript','html':'text/html','css':'text/css',png:'image/png',webmanifest:'application/manifest+json'}[n.split('.').pop()])+';charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"});res.end(files[n])});
 let chrome,seq=0,buf=Buffer.alloc(0),sid,errors=[],pending=new Map();
 function call(method,params={},sessionId=sid){let id=++seq;return new Promise((ok,no)=>{let timer=setTimeout(()=>no(Error('timeout '+method)),12000);pending.set(id,m=>{clearTimeout(timer);m.error?no(Error(JSON.stringify(m.error))):ok(m.result)});chrome.stdio[3].write(JSON.stringify({method,params,id,sessionId})+'\0')})}
 function listen(chunk){buf=Buffer.concat([buf,chunk]);let n;while((n=buf.indexOf(0))>=0){let msg=JSON.parse(buf.subarray(0,n).toString());buf=buf.subarray(n+1);if(pending.has(msg.id)){pending.get(msg.id)(msg);pending.delete(msg.id)}else if(msg.method==='Runtime.exceptionThrown')errors.push(msg.params.exceptionDetails.exception?.description||'JS exception');else if(msg.method==='Runtime.consoleAPICalled'&&msg.params.type==='error')errors.push('console.error '+msg.params.args.map(a=>a.value).join(' '))}}
@@ -59,6 +61,22 @@ async function main(){
      try{if(await js(`document.documentElement.lang.split('-')[0]==='${expected}' && document.getElementById('language')?.value==='${mode}' && localStorage.getItem('veyra.language')==='${mode}' && !!document.querySelector('#nav a')`)){ok=true;break}}catch{}
     }
     if(!ok)throw Error('Language switch failed: '+mode);
+   }
+   if(scheme==='light'){
+    await js(`location.hash='history'`);
+    async function waitUntil(expr){
+     for(let i=0;i<120;i++){
+      try{if(await js(expr))return}catch{}
+      await new Promise(resolve=>setTimeout(resolve,35));
+     }
+     throw Error('Source switch failed: '+expr);
+    }
+    await waitUntil(`document.getElementById('logMode').hash==='#history'`);
+    await js(`document.getElementById('logMode').click()`);
+    await waitUntil(`document.documentElement.dataset.offline==='magpie'&&document.getElementById('open').textContent`);
+    if(!await js(`!feed&&!native&&!window.qa&&$('logMode').textContent.includes('Magpie')&&document.documentElement.scrollWidth<=innerWidth`))throw Error('Unexpected offline context');
+    await js(`$('logMode').click()`);
+    await waitUntil(`window.qa&&document.querySelector('#nav a')&&location.hash==='#history'&&document.body.dataset.page==='history'`);
    }
    sid=undefined;await call('Target.closeTarget',{targetId});write('report.json',JSON.stringify(result,null,2));
  }

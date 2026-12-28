@@ -52,8 +52,9 @@ function render(){
  text('sideFoot',name+' · '+t('只读','Read only'));
 
  renderExports();document.documentElement.lang=en?'en':'zh-CN';text('local',t('本地只读','Local · Read only'));text('title',t('传输记录','Transport log'));text('help',t('选择或拖入 Veyra 的 JSONL 日志。文件仅在浏览器内读取，不会上传。','Choose or drop a Veyra JSONL file. It stays in this browser.'));text('open',t('选择日志','Choose log'));text('importCheck',t('接收交接包','Open handoff'));text('clear',t('清除','Clear'));text('prev',t('上一页','Previous'));text('next',t('下一页','Next'));
+ if(native)$('logMode').hidden=!!filename;
  $('open').disabled=busy;$('clear').hidden=busy||!filename;$('panel').hidden=busy||!stats?.counts.requests;
- text('status',busy?t('正在读取…','Reading…'):failed?t('无法读取文件','Could not read file'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
+ text('status',busy?t('正在读取…','Reading…'):failed?t('未读取到有效的 Veyra 日志，请检查文件。','No valid Veyra records found. Check the file.'):filename?`${filename} · ${stats.counts.requests} ${t('条有效记录','valid records')} · ${stats.counts.invalid} ${t('条无效记录','invalid records')}`:'');
  $('live').hidden=!native||!!feed||busy;text('live',t('返回实时','Back to live'));
  $('showHistory').hidden=!source.allows('branches');text('showHistory',t('历史分支','Branch history'));
  $('archive').hidden=!archive;if(archive)drawArchive();
@@ -61,7 +62,7 @@ function render(){
  if(feed){
   text('local',connected?t('实时 · 只读','Live · Read only'):t('连接中','Connecting'));
   text('title',t('独立桥监控','Bridge activity'));text('help',t('仅保留本次进程最近 500 条结束记录。选择日志可切换至离线查看。','Shows up to 500 finished requests in this process. Choose a log to switch to offline mode.'));
-  text('status',connected?'':t('正在连接，历史数据可能已过期。','Connecting. Previous data may be stale.'));
+  if(!failed&&!busy)text('status',connected?'':t('正在连接，历史数据可能已过期。','Connecting. Previous data may be stale.'));
   text('activeTitle',t('实时请求','In flight')+' · '+active.length);drawActive();
  }
  if($('panel').hidden){navigation(false);return}
@@ -86,7 +87,7 @@ function render(){
 }
 function reset(){current='drop';if($('checkpoint').open)$('checkpoint').close();if($('details').open)$('details').close();selected=null;rows=[];stats=null;filename='';page=0;failed=false;$('file').value='';$('filter').replaceChildren();$('list').replaceChildren();$('stats').replaceChildren();$('fields').replaceChildren();$('timelines').replaceChildren();$('branches').replaceChildren();$('alerts').replaceChildren()}
 async function read(file){
- if(!file||busy)return;disconnect();reset();busy=true;render();
+ if(!file||busy)return;failed=false;busy=true;render();
  try{
   const log=VeyraLog.summary(),health=VeyraHealth.create(),ring=[];let n=0,tail='',skip=false;
   function add(line){const r=log.add(line);if(!r)return;const safe={};for(const k of ['id','fullReason','diffKind','diffIndex','toolBytesDelta','instance','parentId','start','model','stage','status','transport','mode','fallback','reason','remap','firstEventMs','reasoningMs','textMs','toolMs','totalMs','bytesIn','bytesOut']){const v=r[k];if(typeof v==='boolean'||Number.isFinite(v)||typeof v==='string'&&v.length<=256)safe[k]=v}if(r.usage){const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;const input=count(r.usage.input),cached=count(r.usage.cached);safe.usage={input,output:count(r.usage.output),cached:input!==null&&cached!==null&&cached<=input?cached:null}}
@@ -106,8 +107,11 @@ async function read(file){
     if(i<parts.length-1){add(skip?'!':tail);skip=false;tail=''}
    }
   }
-  add(skip?'!':tail);stats=log.result();filename=file.name;rows=Array.from({length:ring.length},(_,i)=>ring[(n-1-i)%1000]);
- }catch{reset();failed=true}finally{busy=false;render()}
+  add(skip?'!':tail);
+  if(!n)throw Error('empty');
+  const nextRows=Array.from({length:ring.length},(_,i)=>ring[(n-1-i)%1000]);
+  disconnect();reset();stats=log.result();filename=file.name;rows=nextRows;
+ }catch{failed=true;$('file').value=''}finally{busy=false;render()}
 }
 VeyraConsole.onLanguage(value=>{en=value;$('scheme').closest('label').outerHTML=VeyraConsole.themeControl();render()});
 $('open').onclick=()=>$('file').click();$('file').onchange=e=>read(e.target.files[0]);$('clear').onclick=()=>{reset();render()};$('close').onclick=e=>{e.preventDefault();$('details').close()};$('filter').onchange=()=>{page=0;render()};$('next').onclick=()=>{page++;render()};$('prev').onclick=()=>{page--;render()};

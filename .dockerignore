@@ -1,5 +1,6 @@
 **
 !bridge.cjs
+!offline.cjs
 !engine.cjs
 !telemetry.cjs
 !standalone.cjs

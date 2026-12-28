@@ -28,6 +28,7 @@ function native(snapshot,history){
   res.setHeader('Cross-Origin-Resource-Policy','same-origin');
   if(!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(host||'')||(req.headers.origin&&req.headers.origin!==`http://${host}`)||['cross-site','same-site'].includes(req.headers['sec-fetch-site']))return res.writeHead(403).end();
   if(req.method!=='GET')return res.writeHead(405).end();
+  if(require('./offline.cjs').serveOffline(req.url.slice(1),res,'native'))return;
   const asset=assets.get(req.url);
   if(asset)return res.writeHead(200,{'content-type':asset.type==='image/png'?asset.type:asset.type+';charset=utf-8'}).end(asset.body);
   if(history&&req.url.split('?')[0]==='/history'){

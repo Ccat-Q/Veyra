@@ -62,6 +62,17 @@ test('flat shared asset routes: native PWA, authenticated Magpie shell, offline 
    assert(response.headers.get('content-security-policy').includes(directive+" 'self'"));
    assert(html.includes(directive+" 'self'"));
   }
+  const offline=await request(entry+'offline',options);
+  assert.equal(offline.status,200);
+  assert.match(offline.headers.get('content-security-policy'),/connect-src 'none'/);
+  assert.equal(offline.headers.get('content-disposition'),null);
+  const page=await offline.text();
+  assert(page.includes(`data-offline="${scope==='/'?'native':'magpie'}"`));
+  assert.doesNotMatch(page,/<script[^>]+src=|<link rel="stylesheet"|<html data-native|unsafe-inline/);
+  const file=await request(entry+'veyra-offline.html',options);
+  assert.equal(file.status,200);
+  assert.match(file.headers.get('content-disposition'),/^attachment; filename="veyra-offline.html"$/);
+  assert.equal(await file.text(),require('./offline.cjs').offline().html);
   const manifest=await request(entry+'manifest.webmanifest');
   assert.match(manifest.headers.get('content-type'),/^application\/manifest\+json/);
   const m=await manifest.json();assert.equal(m.scope,scope);assert.equal(m.start_url,scope);assert.equal(m.id,scope);
@@ -72,5 +83,5 @@ test('flat shared asset routes: native PWA, authenticated Magpie shell, offline 
   }
   for(const name of ['console/style.css','console/shell.js','server.cjs','constructor','__proto__','%2e%2e%2fserver.cjs'])assert.equal((await request(entry+name,options)).status,404);
  }
- for(const asset of ['app.js','style.css','shell.js'])assert.equal((await request(base+asset)).status,401);
+ for(const asset of ['app.js','style.css','shell.js','offline','veyra-offline.html'])assert.equal((await request(base+asset)).status,401);
 });

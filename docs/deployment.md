@@ -15,15 +15,16 @@
 
 | 源文件 | 目标 |
 | --- | --- |
-| `server.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`engine.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
+| `server.cjs`、`offline.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`engine.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
 | `console/`（共享脚本、样式、PNG 和清单） | `/opt/veyra-console/console/` |
 | `public/`（Magpie 入口和页面逻辑） | `/opt/veyra-console/public/` |
+| `viewer/`（离线查看器模板及资源） | `/opt/veyra-console/viewer/` |
 | `units/*.service` | `/etc/systemd/system/` |
 | `veyra-console.inc` | `/etc/veyra/veyra-console.inc` |
 
 模板使用 `/var/lib/magpie` 作为网关配置目录。若实际路径不同，一起调整 `ops.py` 的 `CFG`、运维单元的 `ReadWritePaths` 和数据单元的两处 `BindReadOnlyPaths` 源路径。确认 `settings.json`、`providers.json`、`usage.jsonl` 与 `request-archive/` 的实际位置。不要为迁就模板搬动正在运行的数据库或放宽目录权限。
 
-升级时主备桥的 `bridge.cjs` 与 `engine.cjs` 必须成对部署与回滚。独立桥还需要同级 `telemetry.cjs`。升级时一起更新 `server.cjs`、`public/` 和 `console/`，不要把两个目录平铺合并。保持 `/veyra/` 前缀和尾部斜线，登录后验证 `./shell.js` 和 `./style.css` 均成功返回。若回滚，三个部分一起回滚。见[安装说明](console.md)。
+升级时主备桥的 `bridge.cjs` 与 `engine.cjs` 必须成对部署与回滚。独立桥还需要同级 `telemetry.cjs`。面板升级与回滚时，请同步替换 `server.cjs`、`offline.cjs`、`viewer/`、`public/` 和 `console/`，保留目录结构，重启面板以刷新内存中的单文件缓存。保持 `/veyra/` 前缀和尾部斜线，登录后验证 `./shell.js` 和 `./style.css` 均成功返回。见[安装说明](console.md)。
 
 ## 3. 配置身份和凭据
 
@@ -68,7 +69,7 @@ systemctl enable --now veyra-data.service veyra-ops.service veyra-panel.service
 include /etc/veyra/veyra-console.inc;
 ```
 
-用当前部署实际的 Nginx 二进制和配置检查语法，通过后只重载该反代。浏览器应在同一源登录并访问 `/veyra/`。未登录时面板需返回 401；安装清单与三个图标可匿名读取。继续完成[上线检查](operations.md#日常只读检查)。
+用当前部署实际的 Nginx 二进制和配置检查语法，通过后只重载该反代。浏览器应在同一源登录并访问 `/veyra/`。登录后打开 `/veyra/offline`，再从 `/veyra/veyra-offline.html` 下载查看器。未登录时面板和这两个入口均需返回 401；安装清单与三个图标可匿名读取。继续完成[上线检查](operations.md#日常只读检查)。
 
 ## 5. 迁移注意
 

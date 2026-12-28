@@ -77,7 +77,7 @@ const receive=(()=>{
  function choose(extra){second=extra;$('incoming').value='';$('incoming').click()}
  $('importCheck').onclick=()=>choose(false);$('compareCheck').onclick=()=>choose(true);
  $('incoming').onchange=e=>open(e.target.files[0],second);
- $('closeReceive').onclick=()=>dialog.close();dialog.onclose=()=>{if(!dialog.open)clear()};
+ $('closeReceive').onclick=()=>{clear();dialog.close()};dialog.onclose=()=>{if(!dialog.open)clear()};
  $('removeCompare').onclick=()=>{comparison=null;draw()};
  $('reviewed').onchange=()=>{if(!$('reviewed').checked)invalidate();else $('makeBrief').disabled=false};
  $('makeBrief').onclick=()=>{

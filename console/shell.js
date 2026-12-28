@@ -10,6 +10,7 @@ $('shell').insertAdjacentHTML('afterbegin',`    <button id="scrim" aria-label="�
         <button id="closeNav" class="icon-btn mobile" title="关闭导航" type="button" aria-label="关闭导航"></button>
       </div>
       <nav id="nav" aria-label="主要导航"></nav>
+      <div id="logTools" hidden><a id="logMode"></a><a id="logDownload" href="./veyra-offline.html" download="veyra-offline.html"></a></div>
       <label class="language"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg><select id="language" aria-label="语言"><option value="auto">跟随浏览器</option><option value="zh">简体中文</option><option value="en">English</option></select></label>
       <footer id="sideFoot"></footer>
       <button id="aboutButton" aria-haspopup="dialog" type="button"><span id="aboutLabel"></span><span>${version}</span></button>
@@ -35,7 +36,26 @@ const isEnglish=()=>(language==='auto'?preferredLanguage():language)==='en';
 let english=isEnglish();
 const tr=(zh,en)=>english?en:zh;
 const picker=$('language');
+const offlineMode=document.documentElement.dataset.offline;
+const hosted=/^https?:$/.test(location.protocol)&&offlineMode!=='file';
+if(hosted){
+ $('logTools').hidden=false;
+ const magpie=!offlineMode&&!document.documentElement.hasAttribute('data-native');
+ function syncLink(){
+  const page=/^#(home|live|history|route|providers|test|audit)$/.test(location.hash)?location.hash:'';
+  $('logMode').href=(offlineMode?'./':'./offline')+(magpie||offlineMode==='magpie'?page:'');
+ }
+ syncLink();
+ if(magpie)window.addEventListener('hashchange',syncLink);
+}
 function localize(){
+ if(hosted){
+  const back=offlineMode==='native'?'Native':'Magpie';
+  const label=offlineMode?tr('返回 '+back,'Back to '+back):tr('离线日志','Offline logs');
+  $('logMode').innerHTML=glyph(offlineMode?'M20 12H4m7-7-7 7 7 7':'M5 3h10l4 4v14H5zM9 11h6M9 15h6')+label;
+  $('logDownload').innerHTML=glyph('M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5')+`<span>${tr('下载离线版','Download HTML')}<small>${tr('仅查看器，不含日志','Viewer only, no logs')}</small></span>`;
+  $('logDownload').title=tr('单个 HTML 文件，不含日志','Single HTML file without log data');
+ }
  $('aboutLabel').textContent=tr('关于','About');
  document.documentElement.lang=english?'en':'zh-CN';
  document.querySelector('.skip').textContent=tr('跳到主要内容','Skip to content');

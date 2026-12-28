@@ -157,6 +157,36 @@ async function main(){
    if(await js(`document.querySelectorAll('#active .record').length===1&&document.querySelectorAll('#list .record').length===3`))return;
    await new Promise(resolve=>setTimeout(resolve,40));
   }throw Error('Live view not ready')}
+  await ready();
+  await js(`window.savedFeed=feed;read(new File(['bad data'],'bad.jsonl'))`);
+  assert(await js(`feed===savedFeed&&connected&&rows.length===3&&failed&&$('status').textContent.length>0`));
+  const offline=require('../offline.cjs').offline();
+  const saved=path.join(downloads,'veyra-offline.html');
+  await js(`$('logDownload').click()`);
+  for(let n=0;n<100&&!fs.existsSync(saved);n++)await new Promise(resolve=>setTimeout(resolve,30));
+  assert.equal(fs.readFileSync(saved,'utf8'),offline.html);
+  async function waitPage(expression){
+   for(let i=0;i<100;i++){
+    try{if(await js(expression))return}catch{}
+    await new Promise(resolve=>setTimeout(resolve,40));
+   }
+   throw Error('Not ready: '+expression);
+  }
+  await js(`$('logMode').click()`);
+  await waitPage(`document.documentElement.dataset.offline==='native'&&$('open').textContent`);
+  assert(await js(`!feed&&!native&&$('logMode').textContent.includes('Native')`));
+  await js(`read(new File([${JSON.stringify(demo)}],'demo.jsonl'))`);
+  assert(await js(`rows.length===3&&!feed`));
+  await js(`$('logMode').click()`);await ready();
+  await call('Page.navigate',{url:require('node:url').pathToFileURL(saved).href});
+  await waitPage(`document.documentElement.dataset.offline==='file'&&$('open').textContent`);
+  assert(await js(`$('logTools').hidden&&!feed&&!native&&rows.length===0&&performance.getEntriesByType('resource').length===0`));
+  await js(`read(new File([${JSON.stringify(demo)}],'demo.jsonl'))`);
+  assert(await js(`rows.length===3&&stats.counts.fallback===1`));
+  await receiveRoundtrip(await checkpoint('json'));
+  assert.deepEqual(errors,[]);
+  console.log('Offline download, single-file read and handoff, source switch and return OK');
+  await call('Page.navigate',{url:`http://127.0.0.1:${panel.server.address().port}/`});
   await ready();await receiveRoundtrip(await checkpoint('json'));
   await js(`$('chains').open=true;$('tasks').open=true;$('health').open=true`);
   assert(await js(`document.querySelectorAll('#branches .record').length===3&&!$('tasks').hidden`));
