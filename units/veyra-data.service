@@ -6,11 +6,13 @@ EnvironmentFile=/etc/veyra/veyra.env
 User=magpie
 Group=veyra-panel
 Environment=VEYRA_INPUT=/run/veyra-input
+Environment=VEYRA_REBIND_ON_UNLINK=1
 RuntimeDirectory=veyra-data
 RuntimeDirectoryMode=0750
 StateDirectory=veyra-data
 StateDirectoryMode=0700
 BindReadOnlyPaths=/var/lib/magpie/usage.jsonl:/run/veyra-input/usage.jsonl
+BindReadOnlyPaths=-/var/lib/magpie/usage-archive:/run/veyra-input/usage-archive
 BindReadOnlyPaths=/var/lib/magpie/request-archive:/run/veyra-input/request-archive
 ProtectHome=tmpfs
 ProtectSystem=strict
@@ -21,6 +23,7 @@ NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX
 ExecStart=/usr/bin/python3 -I -B /opt/veyra-console/data.py
 Restart=on-failure
+RestartSec=3s
 MemoryMax=320M
 UMask=0007
 LimitCORE=0

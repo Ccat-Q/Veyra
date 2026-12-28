@@ -15,14 +15,14 @@
 
 | 源文件 | 目标 |
 | --- | --- |
-| `server.cjs`、`offline.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`engine.cjs`、`data.py`、`ops.py` | `/opt/veyra-console/` |
+| `server.cjs`、`offline.cjs`、`magpie-adapter.cjs`、`providers.cjs`、`probe.cjs`、`bridge.cjs`、`engine.cjs`、`data.py`、`usage_health.py`、`ops.py` | `/opt/veyra-console/` |
 | `console/`（共享脚本、样式、PNG 和清单） | `/opt/veyra-console/console/` |
 | `public/`（Magpie 入口和页面逻辑） | `/opt/veyra-console/public/` |
 | `viewer/`（离线查看器模板及资源） | `/opt/veyra-console/viewer/` |
 | `units/*.service` | `/etc/systemd/system/` |
 | `veyra-console.inc` | `/etc/veyra/veyra-console.inc` |
 
-模板使用 `/var/lib/magpie` 作为网关配置目录。若实际路径不同，一起调整 `ops.py` 的 `CFG`、运维单元的 `ReadWritePaths` 和数据单元的两处 `BindReadOnlyPaths` 源路径。确认 `settings.json`、`providers.json`、`usage.jsonl` 与 `request-archive/` 的实际位置。不要为迁就模板搬动正在运行的数据库或放宽目录权限。
+模板使用 `/var/lib/magpie` 作为网关配置目录。若实际路径不同，一起调整 `ops.py` 的 `CFG`、运维单元的 `ReadWritePaths` 和数据单元的三处 `BindReadOnlyPaths` 源路径。确认 `settings.json`、`providers.json`、`usage.jsonl`、可选的 `usage-archive/` 与 `request-archive/` 的实际位置。不要为迁就模板搬动正在运行的数据库或放宽目录权限。
 
 升级时主备桥的 `bridge.cjs` 与 `engine.cjs` 必须成对部署与回滚。独立桥还需要同级 `telemetry.cjs`。面板升级与回滚时，请同步替换 `server.cjs`、`offline.cjs`、`viewer/`、`public/` 和 `console/`，保留目录结构，重启面板以刷新内存中的单文件缓存。保持 `/veyra/` 前缀和尾部斜线，登录后验证 `./shell.js` 和 `./style.css` 均成功返回。见[安装说明](console.md)。
 
@@ -89,3 +89,9 @@ include /etc/veyra/veyra-console.inc;
 只读是应用接口限制，不是系统账号隔离或多租户授权。只读面板仍会同步桥接元数据给数据服务；数据服务照常写入遥测。原 systemd 模板仍加载凭据、关联运维单元。不要把 Magpie 管理会话分发给不受信任的查看者：该设置不限制 Magpie 自身的权限。需要无登录分享时，请先审查日志，再使用本地离线查看器。
 
 `GET /veyra/api/state` 中 `source` 返回 `id`、`access`、`capabilities`。只读模式能力仅 `state`、`events`，不返回 CSRF、管理配置、报价和操作记录。前端用能力决定导航；服务端独立在操作分发前校验，已登录但无权的操作返回 403。仅在管理模式使用原管理冒烟脚本。
+
+### 用量日志轮转
+
+数据服务只读挂载当前日志和两个归档目录，不挂载配置根目录。模板启用 `VEYRA_REBIND_ON_UNLINK=1` 后，如果当前日志的链接数降为零，数据服务会在采集事务结束后关闭监听、退出（75），由 systemd 重新建立挂载。此时面板数据接口会短暂中断，不重启桥。仅重命名而长期保留旧文件的轮转方式不能依赖此检测。
+
+服务从 `usage-archive/usage-数字.jsonl.gz` 补采最近 30 天的用量，单段解压上限 256 MiB，每次最多成功导入一个新段。缺少目录时仍可读取当前文件，但无法补回旧段。`stats.ingestion.archiveError` 表示扫描时出现异常，检查目录权限、压缩段完整性或大小。`stats.usageHealth` 对最近最多 5 万条非测速记录统计低缓存增量、父子链命中率骤降、工具历史缩减和错误聚集；`truncated` 为真时不代表完整窗口。
