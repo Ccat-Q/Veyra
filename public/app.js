@@ -239,6 +239,8 @@ function renderHealth(){
   $('sideFoot').innerHTML=`<strong>${tr('桥接实例','Bridges')}</strong>${bridges.map(b=>`<div class="line"><span>${b.port===19082?tr('主实例','Primary'):tr('备用实例','Standby')} <small class="mono">${esc(b.port)}</small></span>${pill(!b.ok?(b.port===19083?tr('未启用','Inactive'):tr('离线','Offline')):b.draining?tr('排空中','Draining'):tr('在线','Online'),!b.ok?(b.port===19083?'':'bad'):b.draining?'warn':'ok')}</div>`).join('')||tr('<span>暂无实例数据</span>','<span>No bridge data</span>')}<span>${esc(tz)}</span>`;
   const ops=state.ops||{};
   $('alerts').innerHTML=(stale?notice(`${tr('更新失败：','Refresh failed: ')}${stale}${tr(' 当前显示 ',' Showing data from ')}${dt(updated)}${tr(' 的快照。','.')}`,'bad',button('refresh',tr('重试','Retry'),'text-btn')):'')+
+    (state.stats.ingestion?.staleMount?notice(tr('日志挂载仍指向旧文件，最新请求可能缺失。请检查挂载。','The log mount points to an old file. Check the mount for missing requests.'),'warn'):'')+
+    (state.stats.ingestion?.archiveError?notice(tr('部分归档读取失败，统计可能不完整。请检查归档目录。','Some archives could not be read. Check the archive directory for gaps.'),'warn'):'')+
     (bridges.some(b=>b.port===19082&&!b.ok)&&!inProgress()?notice(tr('有桥接实例离线，请检查实例状态与可用路由。','A bridge is offline. Check its status and available routes.'),'warn'):'')+
     (ops.stage&&ops.stage!=='idle'?notice(`${label(stages,ops.stage)}${ops.message?' · '+serviceText(ops.message):''}`,inProgress()?'info':['failed','error'].includes(ops.stage)?'bad':'ok'):'')+
     (slowN&&page!=='live'?notice(`${slowN}${tr(' 笔在途请求已等待至少 60 秒。',' pending for at least 60 seconds.')}`,'warn',tr('<a class="text-btn" href="#live">查看请求 →</a>','<a class="text-btn" href="#live">View requests →</a>')):'');
@@ -305,7 +307,34 @@ function overview(){
     <div class="split-label"><span>${tr('增量 ','Delta ')}<b>${num(s.delta)}</b></span><span>${tr('全量 ','Full ')}<b>${num(s.full)}</b></span></div>
     <div class="wire-pair">${wire(tr('桥接入站','Inbound'),s.bytesIn)}${wire(tr('实际上传','Uploaded'),s.bytesOut)}</div>
     <div class="footnote">${s.bytesIn?tr('上传量','Upload ')+saving:tr('暂无传输记录','No transfer data')}</div></section></div>
-    <div id="activePanel"></div><section class="card recent">${title(tr('最近请求','Recent requests'),'',tr('<a class="text-btn" href="#history">全部历史 →</a>','<a class="text-btn" href="#history">History →</a>'))}${requestTable(rows().slice(0,6),false)}</section>`;
+    <div id="activePanel"></div>${usageSummary(s)}<section class="card recent">${title(tr('最近请求','Recent requests'),'',tr('<a class="text-btn" href="#history">全部历史 →</a>','<a class="text-btn" href="#history">History →</a>'))}${requestTable(rows().slice(0,6),false)}</section>`;
+}
+function usageSummary({cacheUsage:c,usageHealth:h,total}){
+  if(!total||(!c&&!h))return '';
+  const metric=(name,value,warn=false)=>`<div><span>${name}</span><strong class="${warn?'attention':''}">${value}</strong></div>`;
+  return `<section class="usage-strip">
+    ${c?metric(tr('缓存命中率','Cache hit rate'),pct(c.hitRate,1))+metric(tr('未缓存输入','Uncached input'),num(c.input)):''}
+    ${h?metric(tr('增量低缓存','Low-cache deltas'),num(h.lowCache?.requests),h.lowCache?.requests)+metric(tr('缓存骤降','Cache drops'),h.chain?.compared?num(h.chain.cliffs):'—',h.chain?.cliffs)+metric(tr('错误聚集','Error clusters'),num(h.errorBurstCount),h.errorBurstCount):''}
+    ${button('usage',tr('用量诊断','Usage details'),'btn')}
+    ${h?.truncated?`<small>${tr('健康指标仅扫描最近 ','Health metrics cover only the latest ')}${num(h.scanned)}${tr(' 条记录。',' records.')}</small>`:''}</section>`;
+}
+function usageDialog({cacheUsage:c,cacheGroups=[],cacheGroupCount,usageHealth:h}){
+  const count=tr('请求数','Requests'),input=tr('未缓存输入','Uncached input'),cached=tr('缓存读取','Cached'),rate=tr('命中率','Hit rate'),zero=tr('零命中','Zero hits');
+  const row=(labels,values)=>`<div class="usage-line"><div>${labels.map((x,i)=>i?`<small>${esc(x)}</small>`:`<b>${esc(x)}</b>`).join('')}</div>${values.map(([label,value])=>`<div><small>${label}</small>${esc(value)}</div>`).join('')}</div>`;
+  const values=g=>[[count,num(g.requests)],[input,num(g.input)],[cached,num(g.cache)],[zero,num(g.zeroHits)],[rate,pct(g.hitRate,1)]];
+  let body=`<p class="caption">${tr('快照时间','Snapshot')} ${dt(updated)} · ${tr('输入与缓存以 Token 计','Input and cache in tokens')}</p>`;
+  if(c)body+=`<section><h3>${tr('所选时段','Selected period')}</h3>${row([tr('有用量的成功请求','Successful requests with usage')],values(c))}</section>`;
+  if(h){
+    const {chain,delta,lowCache,historyTrim,errorBursts=[]}=h;
+    const sample=(name,g)=>g?row([name,`${tr('有用量','Measured')} ${num(g.measured)} / ${num(g.requests)}`],values(g)):'';
+    body+=`<section><h3>${tr('健康样本','Health sample')}</h3><p class="caption">${h.truncated?tr('仅扫描最近 ','Limited to the latest '):tr('扫描记录：','Records scanned: ')}${num(h.scanned)}</p>
+      ${sample(tr('增量请求','Delta requests'),delta)}${sample(tr('低缓存增量','Low-cache deltas'),lowCache)}${sample(tr('工具历史缩减','Tool history trimmed'),historyTrim)}
+      <p class="caption">${tr('低缓存：总输入至少 32,768，缓存读取不足 5,000。工具历史缩减共移除 ','Low cache: at least 32,768 input tokens with fewer than 5,000 cached. Tool history removed: ')}${bytes(historyTrim?.bytesRemoved)}</p></section>`;
+    if(chain)body+=`<section><h3>${tr('缓存命中率下降至少 50 个百分点','Cache hit rate down ≥50 percentage points')}</h3>${dl([[tr('已关联父请求','Linked parents'),num(chain.linked)],[tr('可比较','Comparable'),num(chain.compared)],[tr('骤降次数','Drops'),chain.compared?num(chain.cliffs):'—'],[input,chain.compared?num(chain.cliffInput):'—']])}</section>`;
+    body+=`<section><h3>${tr('错误聚集','Error clusters')} · ${num(errorBursts.length)} / ${num(h.errorBurstCount)}</h3><p class="caption">${tr('同一模型和状态码在 5 分钟内至少出错 3 次，重叠时段合并。','At least 3 errors per model and status in 5 minutes. Overlapping windows are merged.')}</p>${errorBursts.map(b=>row([b.model,`${dt(b.start)} – ${dt(b.end)}`],[[tr('状态码','Status'),num(b.status)],[count,num(b.requests)]])).join('')}</section>`;
+  }
+  if(cacheGroups.length)body+=`<section><h3>${tr('按未缓存输入降序','Highest uncached input first')} · ${num(cacheGroups.length)} / ${num(cacheGroupCount)}</h3>${cacheGroups.map(g=>row([g.caller||'—',g.model||'—',[g.transport,g.mode,g.fullReason].filter(Boolean).join(' · ')],values(g))).join('')}</section>`;
+  showDialog(tr('用量诊断','Usage details'),body,'',true);
 }
 function drawChart(){
   const container=$('chart');if(!container)return;
@@ -542,6 +571,7 @@ function detail(r,on){
   ${dl([[tr('请求 ID','Request ID'),r.id],[tr('调用方','Caller'),r.caller],[tr('开始时间','Start time'),dt(r.start)],[tr('时区','Time zone'),tz],[tr('协议','Protocol'),label(protocols,r.transport)],[tr('发送方式','Transfer mode'),r.mode==='delta'?tr('增量','Delta'):r.mode==='full'?tr('全量','Full'):'—'],[tr('实例','Instance'),r.instance],[tr('工具 ID 重映射','Tool IDs remapped'),r.remap==null?'—':r.remap?tr('是','Yes'):tr('否','No')],[tr('请求路径','Request path'),r.ep],[tr('尝试次数','Attempts'),r.tries]])}
   ${r.reason?notice(eventLabel(r.reason),isError(r)?'bad':'info'):''}
   <section class="detail-section"><h3>${tr('阶段时间线','Timeline')}</h3><small>${tr('桥事件相对桥接收计时，网关耗时含入桥前处理。','Bridge timings start at receipt. Gateway timings include earlier processing.')}</small><ol class="timeline"><li>${tr('开始','Start')}<time>0 ms</time></li>${nodes.map(([k,v])=>`<li>${k}<time>+ ${duration(v)}</time></li>`).join('')}${on?`<li>${tr('在途 · 打开详情时','Elapsed at opening')}<time>${duration(elapsed(r))}</time></li>`:''}</ol>
+  ${r.fullReason||r.parentId?dl([[tr('父请求','Parent request'),r.parentId],[tr('全量原因','Full request reason'),r.fullReason],[tr('差异类型','Change type'),r.diffKind],[tr('差异索引','Change index'),has(r.diffIndex)?num(r.diffIndex):null],[tr('工具历史变化','Tool history change'),has(r.toolBytesDelta)?`${r.toolBytesDelta>0?'+':''}${num(r.toolBytesDelta)} B`:null]].filter(([,v])=>v!=null)):''}
   ${dl([[tr('网关首字','Gateway TTFT'),duration(r.ttftMs)],[tr('脱敏耗时','Masking time'),duration(r.maskMs)],[tr('桥接入站','Inbound'),bytes(r.bytesIn)],[tr('实际上传','Uploaded'),bytes(r.bytesOut)],[tr('输入 Token','Input tokens'),num(r.input)],[tr('输出 Token','Output tokens'),num(r.output)],[tr('缓存读取 Token','Cached tokens'),num(r.cache)]])}</section>
   <section class="detail-section"><h3>${tr('脱敏归档','Redacted archive')}</h3><div id="archive">${allows('archive')&&r.archive&&!on?`<p class="caption">${tr('按需加载，查看操作会记入审计。脱敏后仍可能含有业务内容。','Loaded on demand. Access is logged. Redacted content may still contain business data.')}</p>${button('archive',tr('加载脱敏归档','Load archive'),'text-btn')}`:tr('<p class="note">暂无可查看的归档。</p>','<p class="note">No archive available.</p>')}</div></section>`;
   showDialog(tr('请求详情','Request details'),body,'',true);currentDialog=r;
@@ -587,6 +617,7 @@ function handle(el){
  if(act.startsWith('provider'))return providerAction(el);
  switch(act){
  case 'refresh':return refresh(true);
+ case 'usage':return usageDialog(state.stats);
  case 'metric':metric=el.dataset.metric;redraw();break;
  case 'next':index++;redraw();break;
  case 'prev':index--;redraw();break;
