@@ -32,7 +32,7 @@ async function main(){
   async function key(k,code){for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:k,code:k,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code})}
   async function shot(n){if(process.argv.includes('--no-shots'))return;await new Promise(ok=>setTimeout(ok,scheme==='dark'?45:400));const {data}=await call('Page.captureScreenshot',{format:'png'});write(id+'-'+n+'.png',Buffer.from(data,'base64'))}
   const common=['home','theme','keyboard','live','history','detail','providers'];
-  const steps=language==='en-US'?[...common,'route','testPage','audit','observe','empty']:[...common,'archive','route','test','audit','observe','empty','failure'];
+  const steps=language==='en-US'?[...common,'route','testPage','audit','observe','usage','empty']:[...common,'archive','route','test','audit','observe','usage','empty','failure'];
   for(let op of steps){
    try{await js(`qa.step('${op}','${language}')`);if(op==='keyboard'){await key('ArrowLeft',37);await js('qa.arrow()');await key('Escape',27);await js('qa.escape()')}
     if(op==='home'){
@@ -48,7 +48,7 @@ async function main(){
       }
      }
     }
-    if(['home','live','history','detail','providers','archive','route','test','testPage','audit','observe','empty','failure'].includes(op))await shot(op==='testPage'?'test':op);
+    if(['home','live','history','detail','providers','archive','route','test','testPage','audit','observe','usage','empty','failure'].includes(op))await shot(op==='testPage'?'test':op);
    }catch(e){errors.push(op+': '+e.message);await shot(op+'-error')}
   }
   const report=await js('qa.report()');report.errors.push(...errors);report.id=id;result.cases.push(report);write(id+'.json',JSON.stringify(report,null,2));console.log(id,'actions',report.actions.length,'errors',report.errors.length,'overflows',report.overflow.length,'posts',report.posts.join(','));if(report.errors.length||report.overflow.length){console.log(report.errors.slice(0,12),report.overflow.slice(0,8));process.exitCode=1}

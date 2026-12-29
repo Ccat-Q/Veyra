@@ -204,6 +204,7 @@ async function main(){
    await navigation(width,'Native');
    const light=await preferences('zh','light');
    const dark=await preferences('en','dark');
+   assert(await js(`document.querySelector('#branches .budget.warning')?.textContent.includes('Token budget · 1288 / 1000 (128.8%)')&&document.querySelector('.budget progress').position===1`),'live budget continues past the one-time alert');
    assert.notEqual(dark,light,'native theme updates rendered colors');
    assert(await js(`document.documentElement.scrollWidth<=innerWidth&&connected`));
    await js(`$('active').firstChild.click();$('close').click()`);
@@ -213,6 +214,18 @@ async function main(){
   await js(`read(new File([${JSON.stringify(taskLog)}],'offline.jsonl'))`);
   await diagnostics();
   assert(await js(`document.querySelectorAll('#branches .record').length===3&&$('alerts').childElementCount===1&&!feed&&$('stream').hidden&&!$('live').hidden&&rows.length===3&&document.querySelectorAll('#timelines button').length===2`));
+  assert(await js(`document.querySelector('.budget').textContent.includes('Token 预算 · 1288 / 1000 (128.8%)超出 288')`),'offline cumulative budget');
+  async function budgetSample(samples){
+   const log=samples.map(r=>JSON.stringify(r)).join('\n');
+   await js(`read(new File([${JSON.stringify(log)}],'budget.jsonl'))`);
+   return js(`document.querySelector('.budget')?.textContent??''`);
+  }
+  assert.match(await budgetSample(recent.slice(0,1)),/408 \/ 1000 .*剩余 592/);
+  const missing={...recent[1],usage:null};
+  assert.match(await budgetSample([recent[0],missing]),/408 \/ 1000 .*仅含已知用量$/);
+  assert.match(await budgetSample([missing]),/— \/ 1000 .*暂无完整用量/);
+  assert(await js(`!document.querySelector('.budget progress')`));
+  for(const budget of [0,undefined])assert.equal(await budgetSample([{...recent[0],task:{...recent[0].task,budget}}]),'');
   await js(`$('live').click()`);await ready();assert.deepEqual(errors,[]);
   const waitFor=async expression=>{for(let n=0;n<80;n++){
    if(await js(expression))return;await new Promise(resolve=>setTimeout(resolve,25));

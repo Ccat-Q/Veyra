@@ -30,7 +30,14 @@
  window.EventSource=class{constructor(url){source=this;this.readyState=1;action('SSE '+url);setTimeout(()=>{if(this.readyState===1)this.onmessage?.({data:JSON.stringify({active:fixture().active,bridges:fixture().bridges})})},20)}close(){this.readyState=2}};
  window.fetch=async(url,opts={})=>{const p=new URL(url,location.href);const api=p.pathname.split('/').pop();action((opts.method||'GET')+' '+p.pathname+p.search);if(p.origin!==location.origin||!p.pathname.startsWith('/veyra/api/')){errors.push('unexpected endpoint');throw Error('blocked')}
  if(api==='state'&&scenario==='observe'){
-  const {stats,rows,active,bridges}=fixture();return answer({stats,rows,active,bridges,source:{id:'magpie',access:'observe',capabilities:['state','events']}});
+  const {stats,rows,active,bridges}=fixture();
+   const usage={requests:4,measured:4,cache:300,input:100,zeroHits:1,hitRate:.75};
+   Object.assign(stats,{ingestion:{staleMount:true,archiveError:true},cacheUsage:usage,cacheGroupCount:101,
+    cacheGroups:[{...usage,caller:'<b>sample</b>',model:models[0],transport:'ws',mode:'full',fullReason:'tool_history_changed'}],
+    usageHealth:{scanned:50000,truncated:true,delta:usage,lowCache:{...usage,requests:1,measured:1},historyTrim:{...usage,bytesRemoved:2048},
+     chain:{linked:3,compared:2,cliffs:1,cliffInput:100},errorBurstCount:1,errorBursts:[{start:Date.now()-5000,end:Date.now(),model:models[0],status:502,requests:3}]}});
+   Object.assign(rows[0],{fullReason:'tool_history_changed',diffKind:'tool_result',diffIndex:0,toolBytesDelta:-128});
+   return answer({stats,rows,active,bridges,source:{id:'magpie',access:'observe',capabilities:['state','events']}});
  }
  if(api==='state')return scenario==='expired'?answer({},401):scenario==='fail'?answer({error:'模拟离线'},503):answer(fixture());
  if(api==='archive'&&scenario==='deny')return answer({error:'模拟受限'},403);if(api==='archive')return answer({request:'QA_REQUEST <img src=x onerror=alert(1)>',response:'QA_RESPONSE',truncated:true});
@@ -97,10 +104,15 @@
  async observe(){
   scenario='observe';remaining=true;click(act('refresh'));await wait(()=>all('#nav a').length===3,'read-only navigation');
   await nav('live');check(!$(act('restart'))&&!$(act('cancel')),'no management controls');
-  await nav('history');click(act('detail'));check(!$(act('archive')),'no archive');click('#dialog '+act('close'));
+  await nav('history');click(act('detail'));check(!$(act('archive')),'no archive');check($('#dialog').textContent.includes('-128 B'),'history change');click('#dialog '+act('close'));
   location.hash='route';await wait(()=>document.body.dataset.page==='home','blocked route');measure('observe');
+   check(all('#alerts .warn').length>=2&&$('.usage-strip small')&&$('.usage-strip').textContent.includes('75.0%'),'usage and ingestion');
+  },
+  async usage(){
+   click(act('usage'));
+   check(['<b>sample</b>','502','1 / 101','2 KiB'].every(v=>$('#dialog').textContent.includes(v)),'usage breakdown');
  },
- async empty(){scenario='empty';await nav('history');click(act('refresh'));await wait(()=>!all('[data-row]').length,'empty state');measure('empty')},
+ async empty(){click('#dialog '+act('close'));scenario='empty';await nav('history');click(act('refresh'));await wait(()=>!all('[data-row]').length,'empty state');measure('empty')},
  async failure(){scenario='fail';click(act('refresh'));await wait(()=>document.body.textContent.includes('模拟离线'),'offline message');scenario='expired';click(act('refresh'));await wait(()=>visible($('#gate')),'login');measure('expired')}
  };
  window.qa={measure,step:async (n,language)=>{

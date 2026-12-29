@@ -168,6 +168,23 @@ function reasonLabel(code){
  const names={no_live_chain:'无可复用连接',chain_busy:'连接正忙',chain_expired:'连接已过期',chain_evicted:'连接已淘汰',chain_closed:'连接已关闭',history_changed:'历史内容变化',output_changed:'输出项变化',tool_history_changed:'工具结果变化',tool_call_changed:'工具调用变化',ambiguous_calls:'工具调用不唯一',previous_response_missing:'上游续传状态缺失',forced_http:'指定 HTTP',ineligible:'请求不符合续传条件',ws_fallback:'WebSocket 回退',capacity:'连接已达上限',cooldown:'连接冷却中'};
  return t(Object.hasOwn(names,code)?names[code]:code,code.replaceAll('_',' '));
 }
+function drawBudget(host,budget,health){
+ if(!Number.isSafeInteger(budget)||budget<=0)return;
+ const label=t('Token 预算','Token budget');
+ const line=el('div','');line.className='budget';host.append(line);
+ if(!health?.coverage){
+  line.textContent=`${label} · — / ${budget} · `+t('暂无完整用量','No complete usage samples');
+  return;
+ }
+ const used=health.input+health.output,partial=health.coverage<health.attempts;
+ const percent=(Math.floor(used*1000/budget)/10)+'%';
+ const status=partial?t('仅含已知用量','Known usage only'):
+  used>budget?t(`超出 ${used-budget}`,`${used-budget} over budget`):t(`剩余 ${budget-used}`,`${budget-used} remaining`);
+ const bar=el('progress','');bar.max=budget;bar.value=Math.min(used,budget);
+ bar.ariaLabel=label;bar.setAttribute('aria-valuetext',`${used} / ${budget} (${percent}) · ${status}`);
+ if(used>=budget*.8)line.classList.add('warning');
+ line.append(el('strong',`${label} · ${used} / ${budget} (${percent})`),el('span',status),bar);
+}
 function drawTasks(){
  const groups=new Map(),host=$('branches');host.replaceChildren();
  for(const r of rows){if(!r.task)continue;const key=(r.task.store||r.instance)+':'+r.task.group;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r)}
@@ -183,6 +200,7 @@ function drawTasks(){
   heading.append(el('h3',group[0].task.group.slice(0,8)+' · '+date(group[0].start)),checkpoint);host.append(heading);
   const latest=group.reduce((best,r)=>r.health&&(!best||r.health.attempts>best.attempts)?r.health:best,null);
   if(latest)host.append(el('p',t('已知输入 / 输出','Known input / output')+` · ${latest.coverage?latest.input+' / '+latest.output:'—'} · `+t('用量覆盖','Coverage')+` ${latest.coverage}/${latest.attempts}`));
+  drawBudget(host,group.find(r=>r.task.budget)?.task.budget,latest);
   for(const r of group){
    const task=r.task,btn=el('button','');btn.className='record';btn.onclick=()=>details(r);
    const from=task.orphan?'? → ':task.parent?(turns.get(task.parent)||'?')+' → ':'';
